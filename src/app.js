@@ -3,6 +3,7 @@
 import { createBox, createDefaultBoxes } from './data/defaults.js';
 import { calculateIngredients, calculateSchedule } from './engine/calculator.js';
 import { parseOrdersCsv } from './engine/csvImport.js';
+import { parseHotplatePdfFile } from './engine/pdfImport.js';
 import {
   formatSmartTimeLive,
   getPacificDateKey,
@@ -329,6 +330,16 @@ root.addEventListener('click', (e) => {
         }
       } else {
         s.boxes = [...s.boxes, ...freshBoxes];
+      }
+      // Auto-enable any imported flavors in today's Day's Flavor Menu so they are immediately visible
+      if (Array.isArray(s.enabledFlavorIds)) {
+        const enabled = new Set(s.enabledFlavorIds);
+        for (const box of freshBoxes) {
+          for (const [fid, qty] of Object.entries(box.items || {})) {
+            if ((Number(qty) || 0) > 0) enabled.add(fid);
+          }
+        }
+        s.enabledFlavorIds = Array.from(enabled);
       }
       s.ui.boxesCollapsed = false;
     });
@@ -971,25 +982,46 @@ root.addEventListener('change', (e) => {
     return;
   }
 
-  if (action === 'import-orders-csv') {
+  if (action === 'import-orders-file') {
     const file = el.files?.[0];
     if (!file) return;
-    const reader = new FileReader();
-    reader.onload = () => {
-      try {
-        const curState = store.getState();
-        const parsed = parseOrdersCsv(String(reader.result || ''), curState.flavors, curState.targetFinish);
-        if (parsed.boxes.length === 0) {
-          showToast('No 4-pack or 6-pack boxes found in that CSV.');
-          return;
+    const isPdf = file.type === 'application/pdf' || /\.pdf$/i.test(file.name);
+    const curState = store.getState();
+
+    if (isPdf) {
+      showToast(`Reading ${file.name}…`);
+      file
+        .arrayBuffer()
+        .then((buf) => parseHotplatePdfFile(buf, curState.flavors, curState.targetFinish))
+        .then((parsed) => {
+          if (parsed.boxes.length === 0) {
+            showToast('No 4-pack or 6-pack boxes found in that PDF.');
+            return;
+          }
+          uiLocal.pendingCsvImport = { ...parsed, fileName: file.name };
+          render();
+          showToast(`Parsed ${parsed.boxes.length} boxes with flavors from PDF`);
+        })
+        .catch((err) => {
+          showToast(err.message || 'Could not parse PDF file.');
+        });
+    } else {
+      const reader = new FileReader();
+      reader.onload = () => {
+        try {
+          const parsed = parseOrdersCsv(String(reader.result || ''), curState.flavors, curState.targetFinish);
+          if (parsed.boxes.length === 0) {
+            showToast('No 4-pack or 6-pack boxes found in that CSV.');
+            return;
+          }
+          uiLocal.pendingCsvImport = { ...parsed, fileName: file.name };
+          render();
+        } catch (err) {
+          showToast(err.message || 'Could not parse CSV file.');
         }
-        uiLocal.pendingCsvImport = { ...parsed, fileName: file.name };
-        render();
-      } catch (err) {
-        showToast(err.message || 'Could not parse CSV file.');
-      }
-    };
-    reader.readAsText(file);
+      };
+      reader.readAsText(file);
+    }
     return;
   }
 

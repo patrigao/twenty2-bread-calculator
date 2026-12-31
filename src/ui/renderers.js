@@ -546,8 +546,13 @@ function renderBoxesPlannerCard(state, ing, schedule, isReadOnly, uiLocal = {}) 
     pendingCsv && !isReadOnly
       ? `<div class="csv-preview-banner no-print">
            <div>
-             <strong>CSV ready to import (${escapeHtml(pendingCsv.fileName)}):</strong>
+             <strong>Orders ready to import (${escapeHtml(pendingCsv.fileName)}):</strong>
              <strong>${pendingCsv.boxes.length} boxes</strong> (${pendingCsv.sixPackTotal > 0 ? `${pendingCsv.sixPackTotal}×6-pk` : ''}${pendingCsv.sixPackTotal > 0 && pendingCsv.fourPackTotal > 0 ? ' + ' : ''}${pendingCsv.fourPackTotal > 0 ? `${pendingCsv.fourPackTotal}×4-pk` : ''} = <strong>${pendingCsv.totalBreads} breads</strong>) from ${pendingCsv.ordersProcessed} orders${pendingCsv.primaryDate ? ` for <strong>${escapeHtml(pendingCsv.primaryDate)}</strong>` : ''}${pendingCsv.skippedRefunded > 0 ? ` (${pendingCsv.skippedRefunded} refunded skipped)` : ''}.
+             ${
+               pendingCsv.unmatchedFlavors?.length > 0
+                 ? `<div style="margin-top:4px; color:#8f4a0d;"><strong>Unmatched flavors:</strong> ${escapeHtml(pendingCsv.unmatchedFlavors.join(', '))} (add them in Configure Recipes &amp; Timings to auto-match).</div>`
+                 : ''
+             }
            </div>
            <div style="display:flex; gap:6px; flex-wrap:wrap;">
              <button class="btn btn-primary btn-xs" data-action="confirm-csv-import" data-mode="replace">Replace Current Boxes</button>
@@ -754,9 +759,9 @@ function renderBoxesPlannerCard(state, ing, schedule, isReadOnly, uiLocal = {}) 
           >${collapsed ? `▸ Show boxes (${boxes.length})` : `▾ Fold boxes (${boxes.length})`}</button>
           ${
             !isReadOnly
-              ? `<label class="btn btn-secondary btn-xs" style="cursor:pointer;" title="Upload a Hotplate orders CSV to populate boxes">
-                   Import CSV
-                   <input type="file" accept=".csv,text/csv" data-action="import-orders-csv" style="display:none;" />
+              ? `<label class="btn btn-secondary btn-xs" style="cursor:pointer;" title="Upload a Hotplate Order Tickets PDF (with flavors) or CSV">
+                   Import PDF / CSV
+                   <input type="file" accept=".pdf,.csv,application/pdf,text/csv" data-action="import-orders-file" style="display:none;" />
                  </label>
                  <button class="btn btn-primary btn-xs" data-action="add-box" data-size="4">+ Box of 4</button>
                  <button class="btn btn-primary btn-xs" data-action="add-box" data-size="6">+ Box of 6</button>

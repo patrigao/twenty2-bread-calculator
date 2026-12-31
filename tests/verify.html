@@ -24,6 +24,7 @@
       computeWaveTrayPlan,
     } from '../src/engine/calculator.js';
     import { parseOrdersCsv } from '../src/engine/csvImport.js';
+    import { parseHotplateTicketLines } from '../src/engine/pdfImport.js';
     import {
       formatPacificClock,
       formatSmartTimeLive,
@@ -307,6 +308,75 @@
       ];
       const lateSmallIng = calculateIngredients(lateSmallOrigState);
       assert('6:00 PM Original (4) pooled with 5:00 PM Flavored (36) -> +2 buf (6 Orig < 9), no delay', lateSmallIng.bufferBreads === 2 && !lateSmallIng.trayPlan.splitWaves);
+    }
+
+    // Test 9: Hotplate PDF 2-column order ticket parser (exact text from today's drop PDF!)
+    {
+      const state = createDefaultState();
+      // Add user's custom flavors Mentaiko and Tiramisu
+      state.flavors.push(
+        { id: 'mentaiko', name: 'Mentaiko', category: 'savory', accent: '#5B7553', usesCreamBase: false, needsFilling: true, ingredients: [] },
+        { id: 'tiramisu', name: 'Tiramisu', category: 'cream', accent: '#6F4E37', usesCreamBase: true, needsFilling: true, ingredients: [] }
+      );
+
+      const pdfLines = [
+        'Fifi Tjok 5:00 PM - 5:15 PM PST',
+        '#00833 Thu. 12/31',
+        'Pickup Sitka Apartments',
+        '2 build your own (4 pack)',
+        'cookie butter • hojicha • tiramisu • ube',
+        'Fifi Tjok 5:00 PM - 5:15 PM PST',
+        '#00832 Thu. 12/31',
+        'Pickup Sitka Apartments',
+        '1 build your own box (6 pack)',
+        '2x hojicha • mentaiko nori (savory) • tiramisu • 2x ube',
+        'Chris Liu 5:00 PM - 5:15 PM PST',
+        '#00831 Thu. 12/31',
+        'Pickup Sitka Apartments',
+        '1 build your own (4 pack)',
+        'hojicha • mentaiko nori (savory) • milk cream • tiramisu',
+        'Martina Lam 5:00 PM - 5:15 PM PST',
+        '#00830 Thu. 12/31',
+        'Pickup Sitka Apartments',
+        '1 build your own (4 pack)',
+        'hojicha • 2x milk cream • original',
+        'Tiffany Jiang 5:00 PM - 5:15 PM PST',
+        '#00821 Thu. 12/31',
+        'Pickup Sitka Apartments',
+        '1 build your own box (6 pack)',
+        '6x original',
+        'Sarah Wu 5:00 PM - 5:15 PM PST',
+        '#00817 Thu. 12/31',
+        'Pickup Sitka Apartments',
+        '1 build your own box (6 pack)',
+        'cookie butter • hojicha • mentaiko nori (savory) • 3x original',
+        'Lily Ho 5:00 PM - 5:15 PM PST',
+        '#00813 Thu. 12/31',
+        'Pickup Sitka Apartments',
+        '1 build your own box (6 pack)',
+        'cookie butter • hojicha • milk cream • original • tiramisu •',
+        'ube',
+      ];
+
+      const res = parseHotplateTicketLines(pdfLines, state.flavors, '2026-12-31T17:00');
+      assert('PDF parses 7 orders into 8 boxes (4×4-pk + 4×6-pk = 40 breads)', res.ordersProcessed === 7 && res.boxes.length === 8 && res.totalBreads === 40 && res.unmatchedFlavors.length === 0, JSON.stringify({ b: res.boxes.length, u: res.unmatchedFlavors }));
+      assert('Fifi #00833 creates 2×4-pk boxes each with 4 flavors', res.boxes[0].items.cookie_butter === 1 && res.boxes[0].items.tiramisu === 1 && res.boxes[1].items.ube === 1);
+      assert('Fifi #00832 matches "mentaiko nori (savory)" -> Mentaiko & 2x hojicha/2x ube', res.boxes[2].items.hojicha === 2 && res.boxes[2].items.mentaiko === 1 && res.boxes[2].items.tiramisu === 1 && res.boxes[2].items.ube === 2, JSON.stringify(res.boxes[2].items));
+      assert('Tiffany #00821 has 6x original', res.boxes[5].items.original === 6);
+      assert('Lily #00813 handles wrapped line ("tiramisu •" + "ube") = all 6 flavors', res.boxes[7].items.tiramisu === 1 && res.boxes[7].items.ube === 1 && Object.values(res.boxes[7].items).reduce((a, b) => a + b, 0) === 6, JSON.stringify(res.boxes[7].items));
+
+      state.boxes = res.boxes;
+      const ing = calculateIngredients(state);
+      assert('All 40 PDF breads assigned (0 unassigned!)', ing.unassignedBreads === 0 && ing.targetBreads === 40, `unassigned=${ing.unassignedBreads}`);
+      assert('PDF totals: Original=11 (+2 buf=13), Hojicha=8, Ube=5, Tiramisu=5, Cookie Butter=4, Milk Cream=4, Mentaiko=3',
+        ing.activeFlavors.find((f) => f.id === 'original')?.targetCount === 11 &&
+        ing.activeFlavors.find((f) => f.id === 'hojicha')?.targetCount === 8 &&
+        ing.activeFlavors.find((f) => f.id === 'ube')?.targetCount === 5 &&
+        ing.activeFlavors.find((f) => f.id === 'tiramisu')?.targetCount === 5 &&
+        ing.activeFlavors.find((f) => f.id === 'cookie_butter')?.targetCount === 4 &&
+        ing.activeFlavors.find((f) => f.id === 'milk_cream')?.targetCount === 4 &&
+        ing.activeFlavors.find((f) => f.id === 'mentaiko')?.targetCount === 3
+      );
     }
 
     const passed = results.filter((r) => r.pass).length;

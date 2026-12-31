@@ -13,8 +13,8 @@ An interactive web app for calculating scaled salt bread ingredient weights and 
 - **Per-Day History & Immutable Recipe Snapshots**:
   - Each bake day saves separately to **`data/days/YYYY-MM-DD.json`** on disk (and `localStorage` fallback), capturing a complete **recipe & timing snapshot** alongside that day's flavor menu and order boxes.
   - Switch to any historical day to view its exact schedule, ingredients, and **Day's Recipe Reference** (highlighting any ingredients or timings that changed in your master recipes since that bake), or clone a past day to a new date.
-- **Day's Flavor Menu, Hotplate CSV Import & Foldable Order Boxes (4-Pack & 6-Pack)**:
-  - Upload a **Hotplate orders CSV** (`Import CSV`) to automatically create individual 4-pack and 6-pack boxes with customer names, order numbers, order notes, and PST pickup times (with preview + Replace or Append).
+- **Day's Flavor Menu, Hotplate PDF / CSV Import & Foldable Order Boxes (4-Pack & 6-Pack)**:
+  - Upload a **Hotplate Order Tickets PDF** (`Import PDF / CSV`) to automatically extract customer names, order numbers, PST pickup times, 4-pack/6-pack box sizes, and **all individual flavor modifiers** (with fuzzy matching like `mentaiko nori (savory)` → `Mentaiko`), or upload a Hotplate Orders CSV.
   - Pick the day's flavor menu above the order boxes so unselected flavors stay hidden inside box cards.
   - Fold/expand the **Order Boxes** section anytime while keeping total counts, trays, and flavor totals visible.
   - Track each customer **box of 4 or 6 breads** with a custom name, pickup time (defaults to **5:00 PM PST**, overridable per box), and exact mix of individual breads, automatically grouped into multi-pickup waves with **zero oven collisions**.
