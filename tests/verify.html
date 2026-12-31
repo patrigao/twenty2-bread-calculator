@@ -26,8 +26,10 @@
     import { parseOrdersCsv } from '../src/engine/csvImport.js';
     import {
       formatPacificClock,
+      formatSmartTimeLive,
       getPacificTzLabel,
       parsePacificDateTimeMs,
+      parseSmartTimeInput,
     } from '../src/engine/time.js';
 
     const results = [];
@@ -191,6 +193,16 @@
       assert('2026-12-31T17:00 PST parses to 2027-01-01T01:00:00.000Z (UTC-8)', new Date(fivePmPstMs).toISOString() === '2027-01-01T01:00:00.000Z', new Date(fivePmPstMs).toISOString());
       assert('formatPacificClock renders 5:00 PM', formatPacificClock(fivePmPstMs) === '5:00 PM', formatPacificClock(fivePmPstMs));
       assert('Winter Pacific tz label is PST', getPacificTzLabel(fivePmPstMs) === 'PST', getPacificTzLabel(fivePmPstMs));
+
+      // Smart free-type time input parsing & live formatting
+      assert('formatSmartTimeLive("0730") -> "07:30"', formatSmartTimeLive('0730') === '07:30', formatSmartTimeLive('0730'));
+      assert('formatSmartTimeLive("730") -> "7:30"', formatSmartTimeLive('730') === '7:30', formatSmartTimeLive('730'));
+      assert('parseSmartTimeInput("0730", "AM") -> 07:30', parseSmartTimeInput('0730', 'AM')?.hhmm === '07:30');
+      assert('parseSmartTimeInput("0730", "PM") -> 19:30', parseSmartTimeInput('0730', 'PM')?.hhmm === '19:30');
+      assert('parseSmartTimeInput("0730a", "PM") -> 07:30 (overrides PM)', parseSmartTimeInput('0730a', 'PM')?.hhmm === '07:30');
+      assert('parseSmartTimeInput("1730", "AM") -> 17:30 (24h auto-detect)', parseSmartTimeInput('1730', 'AM')?.hhmm === '17:30');
+      assert('parseSmartTimeInput("5", "PM") -> 17:00', parseSmartTimeInput('5', 'PM')?.hhmm === '17:00');
+      assert('parseSmartTimeInput("9999", "PM") -> null', parseSmartTimeInput('9999', 'PM') === null);
     }
 
     // Test 6: Humidity scaling & Plain-only skip logic

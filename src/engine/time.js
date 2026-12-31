@@ -146,3 +146,108 @@ export function getPacificDayOffsetLabel(ms, refFinishMs) {
   if (diffDays === 1) return 'Next day';
   return `+${diffDays} days`;
 }
+
+/**
+ * Splits a "YYYY-MM-DDTHH:mm" string into { date, time12 ("05:00"), meridiem ("AM"|"PM"), hour24, minute }.
+ */
+export function splitDateTimeForSmartInput(dateTimeStr) {
+  const [rawDate, rawTime = '17:00'] = String(dateTimeStr || '').split('T');
+  const date = /^\d{4}-\d{2}-\d{2}$/.test(rawDate) ? rawDate : getPacificDateKey(0);
+  const [hRaw, mRaw] = rawTime.split(':').map(Number);
+  const hour24 = Number.isFinite(hRaw) ? Math.min(23, Math.max(0, hRaw)) : 17;
+  const minute = Number.isFinite(mRaw) ? Math.min(59, Math.max(0, mRaw)) : 0;
+  const meridiem = hour24 >= 12 ? 'PM' : 'AM';
+  const h12 = hour24 % 12 === 0 ? 12 : hour24 % 12;
+  const pad = (n) => String(n).padStart(2, '0');
+  return {
+    date,
+    time12: `${pad(h12)}:${pad(minute)}`,
+    meridiem,
+    hour24,
+    minute,
+  };
+}
+
+/**
+ * Formats digits live as the user types (e.g. "0730" -> "07:30", "730" -> "7:30") without jumping cursor.
+ */
+export function formatSmartTimeLive(raw) {
+  const str = String(raw || '');
+  // Preserve explicit a/p suffix if the user types shorthand like "730a" or "0730p"
+  const suffixMatch = str.match(/([ap]m?)\s*$/i);
+  const suffix = suffixMatch ? suffixMatch[1].toLowerCase() : '';
+  const digits = str.replace(/[^0-9]/g, '').slice(0, 4);
+
+  if (digits.length <= 2) return digits + suffix;
+  if (digits.length === 3) {
+    // If starts with 0 (e.g. "073"), format as "07:3"; otherwise "7:30"
+    return digits.startsWith('0')
+      ? `${digits.slice(0, 2)}:${digits.slice(2)}${suffix}`
+      : `${digits.slice(0, 1)}:${digits.slice(1)}${suffix}`;
+  }
+  return `${digits.slice(0, 2)}:${digits.slice(2)}${suffix}`;
+}
+
+/**
+ * Parses flexible free-type time input ("0730", "730", "07:30", "1730", "530p", "7a", "5")
+ * into { hour24, minute, hhmm ("HH:mm") } or null if invalid.
+ */
+export function parseSmartTimeInput(rawText, currentMeridiem = 'PM') {
+  const text = String(rawText || '').trim().toLowerCase();
+  if (!text) return null;
+
+  let explicitMer = null;
+  if (/a(m)?$/.test(text)) explicitMer = 'AM';
+  else if (/p(m)?$/.test(text)) explicitMer = 'PM';
+
+  const core = text.replace(/\s*(am|pm|a|p)\s*$/i, '').trim();
+  let h, m;
+
+  if (core.includes(':')) {
+    const [hStr, mStr = '0'] = core.split(':');
+    if (!/^\d{1,2}$/.test(hStr) || !/^\d{1,2}$/.test(mStr)) return null;
+    h = Number(hStr);
+    m = Number(mStr);
+  } else {
+    const digits = core.replace(/[^0-9]/g, '');
+    if (digits.length === 0 || digits.length > 4) return null;
+    if (digits.length <= 2) {
+      h = Number(digits);
+      m = 0;
+    } else if (digits.length === 3) {
+      h = Number(digits.slice(0, 1));
+      m = Number(digits.slice(1));
+    } else {
+      h = Number(digits.slice(0, 2));
+      m = Number(digits.slice(2));
+    }
+  }
+
+  if (!Number.isFinite(h) || !Number.isFinite(m) || m < 0 || m > 59 || h < 0 || h > 23) {
+    return null;
+  }
+
+  let hour24;
+  if (explicitMer) {
+    if (h > 12) return null;
+    if (explicitMer === 'AM') hour24 = h === 12 ? 0 : h;
+    else hour24 = h === 12 ? 12 : h + 12;
+  } else if (h === 0) {
+    hour24 = 0;
+  } else if (h >= 13) {
+    // 24-hour input like "1730" or "1400"
+    hour24 = h;
+  } else {
+    // 1..12 without AM/PM suffix -> keep current AM/PM toggle
+    const mer = currentMeridiem === 'AM' ? 'AM' : 'PM';
+    hour24 = mer === 'AM' ? (h === 12 ? 0 : h) : h === 12 ? 12 : h + 12;
+  }
+
+  const pad = (n) => String(n).padStart(2, '0');
+  return {
+    hour24,
+    minute: m,
+    hhmm: `${pad(hour24)}:${pad(m)}`,
+  };
+}
+

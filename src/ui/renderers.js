@@ -13,6 +13,7 @@ import {
   formatPacificShortDate,
   getPacificDateKey,
   getPacificTzLabel,
+  splitDateTimeForSmartInput,
 } from '../engine/time.js';
 
 export function escapeHtml(str) {
@@ -341,6 +342,47 @@ function renderFlavorMenuCard(state, isReadOnly) {
   `;
 }
 
+function renderSmartDateTimeControl({ dateTimeValue, targetKind, boxId = '', disabled = false }) {
+  const parts = splitDateTimeForSmartInput(dateTimeValue);
+  const dis = disabled ? 'disabled' : '';
+  const dataId = boxId ? `data-box-id="${escapeHtml(boxId)}"` : '';
+  return `
+    <div class="smart-dt-group">
+      <input
+        type="date"
+        class="smart-date-input"
+        data-action="smart-date-change"
+        data-kind="${escapeHtml(targetKind)}"
+        ${dataId}
+        value="${escapeHtml(parts.date)}"
+        aria-label="Pickup date"
+        ${dis}
+      />
+      <div class="smart-time-wrap" title="Type 4 digits like 0730 or 1730, or 730a / 530p">
+        <input
+          type="text"
+          inputmode="numeric"
+          maxlength="7"
+          class="smart-time-input"
+          data-action="smart-time-change"
+          data-smart-time="true"
+          data-kind="${escapeHtml(targetKind)}"
+          data-meridiem="${parts.meridiem}"
+          ${dataId}
+          value="${escapeHtml(parts.time12)}"
+          placeholder="05:00"
+          aria-label="Pickup time (e.g. 0730)"
+          ${dis}
+        />
+        <div class="ampm-toggle" role="group" aria-label="AM or PM">
+          <button type="button" class="ampm-btn ${parts.meridiem === 'AM' ? 'is-active' : ''}" data-action="smart-ampm-toggle" data-kind="${escapeHtml(targetKind)}" data-meridiem="AM" ${dataId} ${dis}>AM</button>
+          <button type="button" class="ampm-btn ${parts.meridiem === 'PM' ? 'is-active' : ''}" data-action="smart-ampm-toggle" data-kind="${escapeHtml(targetKind)}" data-meridiem="PM" ${dataId} ${dis}>PM</button>
+        </div>
+      </div>
+    </div>
+  `;
+}
+
 function renderControlsCard(state, ing, schedule, isReadOnly) {
   const { fermentation, equipment, targetFinish } = state;
   const isOvernight = fermentation.mode === 'overnight';
@@ -362,14 +404,11 @@ function renderControlsCard(state, ing, schedule, isReadOnly) {
         <div class="control-group">
           <span class="control-label">Default Pickup Time (PST)</span>
           <div style="display:flex; gap:6px; flex-wrap:wrap; align-items:center;">
-            <input
-              type="datetime-local"
-              class="input"
-              style="flex:1; min-width:185px;"
-              data-action="set-finish"
-              value="${escapeHtml(targetFinish)}"
-              ${dis}
-            />
+            ${renderSmartDateTimeControl({
+              dateTimeValue: targetFinish,
+              targetKind: 'default',
+              disabled: isReadOnly,
+            })}
             ${
               !isReadOnly
                 ? `<button
@@ -380,7 +419,7 @@ function renderControlsCard(state, ing, schedule, isReadOnly) {
                 : ''
             }
           </div>
-          <span class="field-help">New boxes default to this time (5:00 PM). Override any box individually below.</span>
+          <span class="field-help">Type straight through like <code>0730</code> → <code>07:30</code> (or <code>1730</code> / <code>730a</code>).</span>
         </div>
 
         <div class="control-group">
@@ -615,15 +654,12 @@ function renderBoxesPlannerCard(state, ing, schedule, isReadOnly, uiLocal = {}) 
               }
 
               <div class="box-time-row">
-                <input
-                  type="datetime-local"
-                  class="box-time-input"
-                  data-action="set-box-time"
-                  data-box-id="${escapeHtml(box.id)}"
-                  value="${escapeHtml(box.pickupTime || state.targetFinish)}"
-                  aria-label="Pickup time for ${escapeHtml(box.name)}"
-                  ${dis}
-                />
+                ${renderSmartDateTimeControl({
+                  dateTimeValue: box.pickupTime || state.targetFinish,
+                  targetKind: 'box',
+                  boxId: box.id,
+                  disabled: isReadOnly,
+                })}
                 ${
                   !isReadOnly
                     ? `<div class="time-chip-group no-print" title="Quick pickup time on same date">

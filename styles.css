@@ -921,15 +921,78 @@ textarea {
   flex-wrap: wrap;
 }
 
-.box-time-input {
-  flex: 1;
-  min-width: 165px;
-  padding: 5px 8px;
+.smart-dt-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: wrap;
+}
+
+.smart-date-input {
+  padding: 5px 7px;
   font-size: 12.5px;
   font-family: var(--font-mono);
   border-radius: 7px;
   border: 1px solid var(--border-strong);
   background: var(--surface-elevated);
+  width: 132px;
+}
+
+.smart-time-wrap {
+  display: inline-flex;
+  align-items: center;
+  border: 1px solid var(--border-strong);
+  border-radius: 7px;
+  background: var(--surface-elevated);
+  padding: 2px;
+  gap: 2px;
+}
+
+.smart-time-wrap:focus-within {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px rgba(196, 118, 44, 0.16);
+}
+
+.smart-time-input {
+  width: 62px;
+  border: none;
+  background: transparent;
+  padding: 3px 5px;
+  font-family: var(--font-mono);
+  font-size: 13px;
+  font-weight: 700;
+  text-align: center;
+  color: var(--ink);
+  outline: none;
+}
+
+.ampm-toggle {
+  display: inline-flex;
+  background: var(--bg-subtle);
+  border-radius: 5px;
+  padding: 1px;
+  gap: 1px;
+}
+
+.ampm-btn {
+  border: none;
+  background: transparent;
+  padding: 3px 6px;
+  border-radius: 4px;
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--ink-secondary);
+  cursor: pointer;
+}
+
+.ampm-btn.is-active {
+  background: var(--accent);
+  color: #fffdf9;
+}
+
+.ampm-btn:disabled {
+  opacity: 0.7;
+  cursor: default;
 }
 
 .time-chip-group {

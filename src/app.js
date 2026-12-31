@@ -3,7 +3,12 @@
 import { createBox, createDefaultBoxes } from './data/defaults.js';
 import { calculateIngredients, calculateSchedule } from './engine/calculator.js';
 import { parseOrdersCsv } from './engine/csvImport.js';
-import { getPacificDateKey } from './engine/time.js';
+import {
+  formatSmartTimeLive,
+  getPacificDateKey,
+  parseSmartTimeInput,
+  splitDateTimeForSmartInput,
+} from './engine/time.js';
 import { createStore } from './state/store.js';
 import { buildBakeSheetText } from './ui/exportText.js';
 import { renderConfigView, renderPlannerView } from './ui/renderers.js';
@@ -147,6 +152,34 @@ function setHourOnDateTimeLocal(dateTimeStr, hour24) {
   const dPart = datePart || getPacificDateKey(0);
   return `${dPart}T${pad(hour24)}:00`;
 }
+
+// Live auto-colon formatting ("0730" -> "07:30") while typing in smart time inputs
+root.addEventListener('input', (e) => {
+  const el = e.target;
+  if (!el?.dataset?.smartTime) return;
+  // Don't fight Backspace when the user is deleting characters
+  if (e.inputType && e.inputType.startsWith('delete')) return;
+  const formatted = formatSmartTimeLive(el.value);
+  if (formatted !== el.value) {
+    el.value = formatted;
+  }
+});
+
+// Select entire time text on focus so typing "0730" immediately replaces "05:00"
+root.addEventListener('focusin', (e) => {
+  const el = e.target;
+  if (el?.dataset?.smartTime) {
+    requestAnimationFrame(() => el.select());
+  }
+});
+
+// Allow pressing Enter inside a smart time input to commit immediately
+root.addEventListener('keydown', (e) => {
+  const el = e.target;
+  if (el?.dataset?.smartTime && e.key === 'Enter') {
+    el.blur();
+  }
+});
 
 // Delegated click handler
 root.addEventListener('click', (e) => {
@@ -424,6 +457,30 @@ root.addEventListener('click', (e) => {
     return;
   }
 
+  if (action === 'smart-ampm-toggle') {
+    const kind = el.dataset.kind;
+    const nextMer = el.dataset.meridiem === 'AM' ? 'AM' : 'PM';
+    const bid = el.dataset.boxId;
+    store.update((s) => {
+      const currentStr =
+        kind === 'box'
+          ? s.boxes.find((b) => b.id === bid)?.pickupTime || s.targetFinish
+          : s.targetFinish;
+      const parts = splitDateTimeForSmartInput(currentStr);
+      if (parts.meridiem === nextMer) return;
+      const newH24 = nextMer === 'AM' ? parts.hour24 - 12 : parts.hour24 + 12;
+      const pad = (n) => String(n).padStart(2, '0');
+      const nextVal = `${parts.date}T${pad(newH24)}:${pad(parts.minute)}`;
+      if (kind === 'box') {
+        const box = s.boxes.find((b) => b.id === bid);
+        if (box) box.pickupTime = nextVal;
+      } else {
+        s.targetFinish = nextVal;
+      }
+    });
+    return;
+  }
+
   if (action === 'set-box-hour') {
     const bid = el.dataset.boxId;
     const hour = Number(el.dataset.hour);
@@ -606,6 +663,55 @@ root.addEventListener('change', (e) => {
   if (action === 'set-day-label') {
     store.update((s) => {
       s.dayLabel = el.value.trim();
+    });
+    return;
+  }
+
+  if (action === 'smart-date-change') {
+    const kind = el.dataset.kind;
+    const bid = el.dataset.boxId;
+    const newDate = el.value;
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(newDate)) return;
+    store.update((s) => {
+      const currentStr =
+        kind === 'box'
+          ? s.boxes.find((b) => b.id === bid)?.pickupTime || s.targetFinish
+          : s.targetFinish;
+      const [, timePart = '17:00'] = String(currentStr).split('T');
+      const nextVal = `${newDate}T${timePart}`;
+      if (kind === 'box') {
+        const box = s.boxes.find((b) => b.id === bid);
+        if (box) box.pickupTime = nextVal;
+      } else {
+        s.targetFinish = nextVal;
+      }
+    });
+    return;
+  }
+
+  if (action === 'smart-time-change') {
+    const kind = el.dataset.kind;
+    const bid = el.dataset.boxId;
+    const curMer = el.dataset.meridiem || 'PM';
+    const parsed = parseSmartTimeInput(el.value, curMer);
+    if (!parsed) {
+      showToast('Enter a valid time like 0730, 730a, 530p, or 1730');
+      render();
+      return;
+    }
+    store.update((s) => {
+      const currentStr =
+        kind === 'box'
+          ? s.boxes.find((b) => b.id === bid)?.pickupTime || s.targetFinish
+          : s.targetFinish;
+      const parts = splitDateTimeForSmartInput(currentStr);
+      const nextVal = `${parts.date}T${parsed.hhmm}`;
+      if (kind === 'box') {
+        const box = s.boxes.find((b) => b.id === bid);
+        if (box) box.pickupTime = nextVal;
+      } else {
+        s.targetFinish = nextVal;
+      }
     });
     return;
   }
