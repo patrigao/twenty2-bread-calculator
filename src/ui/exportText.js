@@ -1,0 +1,93 @@
+// Generates a clean copyable plain-text/Markdown bake sheet for kitchen use or notes.
+
+import {
+  formatDateTimeShort,
+  formatDuration,
+  formatWeight,
+} from '../engine/calculator.js';
+
+export function buildBakeSheetText(state, ing, schedule) {
+  const r = state.ui.rounding;
+  const lines = [];
+  const finishStr = new Date(schedule.targetFinishMs).toLocaleString([], {
+    weekday: 'short',
+    month: 'short',
+    day: 'numeric',
+    hour: 'numeric',
+    minute: '2-digit',
+  });
+
+  lines.push(`TWENTY2 SALT BREAD BAKE SHEET`);
+  lines.push(`Target Finish: ${finishStr}`);
+  lines.push(`Total Batch: ${ing.totalBreads} breads (${ing.filledBreads} filled, ${ing.plainBreads} plain)`);
+  lines.push(
+    `Flavors: ${ing.activeFlavors.map((f) => `${f.name} ×${f.count}`).join(', ') || 'None'}`
+  );
+  lines.push(
+    `Fermentation: ${state.fermentation.mode === 'overnight' ? 'Overnight' : 'Same-Day'} · ${state.fermentation.yeastPercent}% yeast · ${state.fermentation.ambientTempF}°F`
+  );
+  lines.push(
+    `Oven: ${schedule.traysNeeded} trays (${state.equipment.traySize}/tray, ${schedule.ovenRounds} oven rounds)`
+  );
+  lines.push('');
+
+  lines.push(`=== SCHEDULE (Start: ${formatDateTimeShort(schedule.scheduleStartMs, schedule.targetFinishMs)}) ===`);
+  for (const s of schedule.steps) {
+    const start = formatDateTimeShort(s.startMs, schedule.targetFinishMs);
+    const end = formatDateTimeShort(s.endMs, schedule.targetFinishMs);
+    const parallelTag = s.isParallel ? ` [PARALLEL · ${s.anchorLabel}]` : '';
+    lines.push(`[ ] ${start} - ${end} (${formatDuration(s.duration)})  ${s.name}${parallelTag}`);
+    if (s.id === 'baking' && schedule.bakeRounds.length > 1) {
+      for (const rd of schedule.bakeRounds) {
+        lines.push(
+          `      • ${rd.label} (${rd.breads} breads): ${formatDateTimeShort(rd.startMs, schedule.targetFinishMs)} - ${formatDateTimeShort(rd.endMs, schedule.targetFinishMs)}`
+        );
+      }
+    }
+  }
+  lines.push('');
+
+  lines.push(`=== BASE DOUGH (${formatWeight(ing.totalDoughGrams, r)} g total · ${formatWeight(ing.doughPerBreadGrams, r)} g/bread) ===`);
+  for (const item of ing.doughIngredients) {
+    const adj = item.isAdjusted ? ` (${item.yeastPercent}% of ${formatWeight(item.standardGrams, r)} g)` : '';
+    lines.push(`[ ] ${item.name}: ${formatWeight(item.grams, r)} g${adj}`);
+  }
+  lines.push(
+    `[ ] Salted Butter (rolled inside, ${ing.saltedButter.perBread} g/bread): ${formatWeight(ing.saltedButter.totalGrams, r)} g (~${ing.saltedButter.sticks.toFixed(1)} sticks)`
+  );
+  lines.push('');
+
+  if (ing.combinedCreamBase.length > 0) {
+    lines.push(`=== COMBINED WHIPPED CREAM BASE (${ing.creamBreads} cream breads · ${formatWeight(ing.totalCreamBaseGrams, r)} g total) ===`);
+    for (const c of ing.combinedCreamBase) {
+      lines.push(`[ ] ${c.name}: ${formatWeight(c.total, r)} ${c.unit}`);
+    }
+    lines.push('');
+    lines.push(`--- Per-Flavor Fold-Ins ---`);
+    for (const fb of ing.creamFlavorBreakdowns) {
+      const addInStr =
+        fb.addIns.length > 0
+          ? fb.addIns.map((a) => `${a.name} ${formatWeight(a.total, r)}${a.unit}`).join(', ')
+          : 'Plain sweet cream base';
+      lines.push(
+        `• ${fb.name} (×${fb.count}): ${formatWeight(fb.creamBaseGrams, r)} g whipped base + ${addInStr}`
+      );
+    }
+    lines.push('');
+  }
+
+  if (ing.otherFlavorBreakdowns.length > 0) {
+    lines.push(`=== OTHER FILLINGS ===`);
+    for (const ofb of ing.otherFlavorBreakdowns) {
+      const itemStr = ofb.needsAmounts
+        ? 'Amounts not configured yet'
+        : ofb.items
+            .filter((i) => i.total > 0)
+            .map((i) => `${i.name} ${formatWeight(i.total, r)}${i.unit}`)
+            .join(', ');
+      lines.push(`• ${ofb.name} (×${ofb.count}): ${itemStr}`);
+    }
+  }
+
+  return lines.join('\n');
+}

@@ -1,0 +1,49 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>twenty2 · Salt Bread Bake Planner</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,500;9..144,600;9..144,700&family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <header class="topbar no-print">
+    <div class="topbar-inner">
+      <div class="brand">
+        <span class="brand-mark" aria-hidden="true">22</span>
+        <div>
+          <h1 class="brand-title">twenty2 <span class="brand-sub">Salt Bread Planner</span></h1>
+          <p class="brand-meta">70g dough · 12.5g salted butter core · parallel schedule</p>
+        </div>
+      </div>
+
+      <nav class="nav-tabs" role="tablist" aria-label="Main sections">
+        <button id="tab-planner" class="nav-tab is-active" role="tab" aria-selected="true" data-tab="planner">
+          Bake Planner
+        </button>
+        <button id="tab-config" class="nav-tab" role="tab" aria-selected="false" data-tab="config">
+          Configure Recipes &amp; Timings
+        </button>
+      </nav>
+
+      <div class="topbar-actions">
+        <button id="btn-copy-sheet" class="btn btn-secondary" title="Copy formatted bake sheet to clipboard">
+          Copy Bake Sheet
+        </button>
+        <button id="btn-print-sheet" class="btn btn-primary" title="Print kitchen bake sheet">
+          Print Sheet
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <main id="app-root" class="container"></main>
+
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+  <script type="module" src="./src/app.js"></script>
+</body>
+</html>

@@ -1,0 +1,29 @@
+# twenty2 · Salt Bread Bake Planner
+
+An interactive web app for calculating scaled salt bread ingredient weights and parallel backward-scheduled baking timelines from a target batch size and finish time.
+
+## Features
+
+- **70g Salt Bread Dough Calculator**: Scales the exact 70g dough formula (bread flour, cake flour, sugar, salt, yeast, unsalted butter, cold milk, dough conditioner) plus **12.5g salted butter core** per bread, optional Baker's %, weight rounding (`1g` / `0.1g` / `Exact`), and optional **mixer batch splitting**.
+- **All Flavor Variations**:
+  - **Original** (plain salt bread)
+  - **Cream Flavors** (*per bread*, combined into a single whipped cream base bowl + per-flavor fold-in weights): **Hojicha**, **Cookie Butter**, **Ube**, **Black Sesame**, **Milk Cream**
+  - **Specialty / Savory Flavors** (editable per-bread amounts): **Corn**, **Egg Sando**, **EBTB**
+  - Add custom flavors or edit any ingredient anytime.
+- **Parallel Backward-Scheduling Timeline & Gantt Chart**:
+  - Works backward from your **Target Finish Date & Time** to show exact **Start Mixing** and **Oven Bake** times (including day-before labels for overnight bakes).
+  - Models **parallel / overlapping tracks** — e.g., **Oven Preheat** overlapping the end of **Final Proof**, and **Whipping Cream** overlapping **Baking & Cooling**.
+  - Scales **Shaping**, **Baking** (per tray of 9 or 12, with tray-by-tray oven round times), **Filling**, and **Packing** dynamically based on batch size.
+  - Supports **Same-Day** (100% yeast, 73°F baseline with optional temp/yeast proof auto-scaling), **Overnight** (25% yeast cold proof + morning warm-up), and **Custom** fermentation modes.
+- **Fully Configurable & Offline-Ready**: Every recipe, flavor, equipment setting, and step timing/scaling rule can be customized and saved in `localStorage` (with JSON export/import, clipboard bake sheet copy, and print stylesheet). Zero build step required — deploy directly to GitHub Pages.
+
+## Running Locally
+
+Because the app uses native ES Modules (`<script type="module">`), serve the folder with any static HTTP server (or enable GitHub Pages on the `main` branch):
+
+```bash
+# Example with Python, Node, or VS Code Live Server
+npx serve .
+```
+
+Then open `index.html` in your browser. To run the calculation verification suite, open `tests/verify.html`.

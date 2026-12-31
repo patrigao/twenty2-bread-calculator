@@ -1,0 +1,126 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>twenty2 Calculation Engine Verification</title>
+  <style>
+    body { font-family: system-ui, sans-serif; padding: 24px; background: #faf6f0; color: #261d15; }
+    .pass { color: #28573e; font-weight: 600; }
+    .fail { color: #b83b3b; font-weight: 700; }
+    pre { background: #fff; border: 1px solid #ddd; padding: 14px; border-radius: 8px; }
+  </style>
+</head>
+<body>
+  <h1>twenty2 Calculation Engine Tests</h1>
+  <div id="summary">Running...</div>
+  <pre id="log"></pre>
+
+  <script type="module">
+    import { createDefaultState } from '../src/data/defaults.js';
+    import { calculateIngredients, calculateSchedule } from '../src/engine/calculator.js';
+
+    const results = [];
+    function assert(name, condition, detail = '') {
+      results.push({ name, pass: Boolean(condition), detail });
+    }
+    function approx(a, b, eps = 1e-4) {
+      return Math.abs(a - b) <= eps;
+    }
+
+    // Test 1: 48-bread default batch dough + salted butter + combined cream math
+    {
+      const state = createDefaultState();
+      state.targetFinish = '2026-12-31T11:00';
+      const ing = calculateIngredients(state);
+      assert('Total breads = 48', ing.totalBreads === 48, `got ${ing.totalBreads}`);
+      assert('Filled breads = 36 (12 hojicha + 6 cb + 6 ube + 6 bs + 6 mc)', ing.filledBreads === 36, `got ${ing.filledBreads}`);
+      assert('Plain breads = 12', ing.plainBreads === 12, `got ${ing.plainBreads}`);
+
+      const byId = Object.fromEntries(ing.doughIngredients.map((i) => [i.id, i.grams]));
+      assert('48 breads bread flour = 1500g', approx(byId.bread_flour, 1500), `got ${byId.bread_flour}`);
+      assert('48 breads cake flour = 300g', approx(byId.cake_flour, 300), `got ${byId.cake_flour}`);
+      assert('48 breads sugar = 90g', approx(byId.sugar, 90), `got ${byId.sugar}`);
+      assert('48 breads salt = 36g', approx(byId.salt, 36), `got ${byId.salt}`);
+      assert('48 breads yeast (100%) = 36g', approx(byId.yeast, 36), `got ${byId.yeast}`);
+      assert('48 breads butter (dough) = 90g', approx(byId.unsalted_butter, 90), `got ${byId.unsalted_butter}`);
+      assert('48 breads cold milk = 1350g', approx(byId.cold_milk, 1350), `got ${byId.cold_milk}`);
+      assert('48 breads dough conditioner = 30g', approx(byId.dough_conditioner, 30), `got ${byId.dough_conditioner}`);
+      assert('48 breads total dough = 3432g', approx(ing.totalDoughGrams, 3432), `got ${ing.totalDoughGrams}`);
+      assert('48 breads salted butter core = 600g (12.5g/ea)', approx(ing.saltedButter.totalGrams, 600), `got ${ing.saltedButter.totalGrams}`);
+
+      const hc = ing.combinedCreamBase.find((c) => c.name === 'Heavy Cream');
+      const cm = ing.combinedCreamBase.find((c) => c.name === 'Condensed Milk');
+      assert('Combined heavy cream (36 * 110g) = 3960g', approx(hc.total, 3960), `got ${hc.total}`);
+      assert('Combined condensed milk (36 * 20g) = 720g', approx(cm.total, 720), `got ${cm.total}`);
+      const hojicha = ing.creamFlavorBreakdowns.find((f) => f.id === 'hojicha');
+      assert('Hojicha (12) powder = 30g', approx(hojicha.addIns[0].total, 30), `got ${hojicha.addIns[0].total}`);
+      assert('Hojicha (12) whipped base = 1560g', approx(hojicha.creamBaseGrams, 1560), `got ${hojicha.creamBaseGrams}`);
+    }
+
+    // Test 2: Overnight mode 25% yeast on 48 breads -> 9g yeast (matches sheet note!)
+    {
+      const state = createDefaultState();
+      state.fermentation.mode = 'overnight';
+      state.fermentation.yeastPercent = 25;
+      const ing = calculateIngredients(state);
+      const yeast = ing.doughIngredients.find((i) => i.id === 'yeast');
+      assert('Overnight 25% yeast for 48 breads = 9g', approx(yeast.grams, 9), `got ${yeast.grams}`);
+    }
+
+    // Test 3: Parallel backward scheduling math (48 breads, 12/tray, finish 11:00 AM)
+    {
+      const state = createDefaultState();
+      state.targetFinish = '2026-12-31T11:00';
+      state.equipment.traySize = 12;
+      state.equipment.traysPerOvenLoad = 1;
+      const ing = calculateIngredients(state);
+      const sched = calculateSchedule(state, ing);
+
+      const stepMap = Object.fromEntries(sched.steps.map((s) => [s.id, s]));
+      assert('4 trays -> 4 oven rounds', sched.ovenRounds === 4, `got ${sched.ovenRounds}`);
+      assert('Baking duration = 120m (4 * 30m)', stepMap.baking.duration === 120, `got ${stepMap.baking.duration}`);
+      assert('Packing (48/48) = 15m', stepMap.packing.duration === 15, `got ${stepMap.packing.duration}`);
+      assert('Filling (36/48 * 30m) = 23m', stepMap.filling.duration === 23, `got ${stepMap.filling.duration}`);
+      assert('Shaping (48/48 * 60m) = 60m', stepMap.shaping.duration === 60, `got ${stepMap.shaping.duration}`);
+      assert('Final proof @ 73F 100% yeast = 150m', stepMap.final_proof.duration === 150, `got ${stepMap.final_proof.duration}`);
+      assert('Preheat ends exactly when Baking starts (parallel)', stepMap.preheat.endMs === stepMap.baking.startMs);
+      assert('Preheat overlaps with Final Proof', stepMap.preheat.overlapsWith.includes('Final Proof'));
+      assert('Whip Cream ends exactly when Filling starts (parallel)', stepMap.whip_cream.endMs === stepMap.filling.startMs);
+      assert('Whip Cream overlaps with Baking/Cooling', stepMap.whip_cream.overlapsWith.length > 0);
+      assert('Parallel scheduling saves 70m (25m preheat + 45m whip)', sched.timeSavedMinutes === 70, `got ${sched.timeSavedMinutes}`);
+    }
+
+    // Test 4: Tray size 9 scaling (48 breads -> ceil(48/9) = 6 trays -> 180m)
+    {
+      const state = createDefaultState();
+      state.equipment.traySize = 9;
+      const ing = calculateIngredients(state);
+      const sched = calculateSchedule(state, ing);
+      assert('48 breads @ 9/tray -> 6 trays', sched.traysNeeded === 6, `got ${sched.traysNeeded}`);
+      assert('6 oven rounds -> 180m baking', sched.steps.find((s) => s.id === 'baking').duration === 180);
+    }
+
+    // Test 5: Plain-only batch skips Whip Cream and Filling steps
+    {
+      const state = createDefaultState();
+      for (const f of state.flavors) state.batchCounts[f.id] = 0;
+      state.batchCounts.original = 24;
+      const ing = calculateIngredients(state);
+      const sched = calculateSchedule(state, ing);
+      assert('Plain-only skips whip_cream', !sched.steps.some((s) => s.id === 'whip_cream'));
+      assert('Plain-only skips filling', !sched.steps.some((s) => s.id === 'filling'));
+      assert('Shaping scales to 30m for 24 breads', sched.steps.find((s) => s.id === 'shaping').duration === 30);
+    }
+
+    const passed = results.filter((r) => r.pass).length;
+    const summaryEl = document.getElementById('summary');
+    summaryEl.innerHTML = passed === results.length
+      ? `<span class="pass">ALL ${passed}/${results.length} TESTS PASSED</span>`
+      : `<span class="fail">${passed}/${results.length} PASSED (${results.length - passed} FAILED)</span>`;
+
+    document.getElementById('log').textContent = results
+      .map((r) => `${r.pass ? '[PASS]' : '[FAIL]'} ${r.name}${r.detail ? ' — ' + r.detail : ''}`)
+      .join('\n');
+  </script>
+</body>
+</html>
