@@ -187,6 +187,27 @@
       assert('Plain-only Bake ends right at Packing start', byId.baking.endMs === byId.packing.startMs);
     }
 
+    // Test 8: Humidity affects final proof duration when autoAdjustProof is enabled
+    {
+      const state = createDefaultState();
+      state.targetFinish = '2026-12-31T17:00';
+      const baseIng = calculateIngredients(state);
+      const baseSched = calculateSchedule(state, baseIng);
+      const baseProof = baseSched.steps.find((s) => s.id === 'final_proof').duration;
+
+      state.fermentation.ambientHumidityPct = 85; // high proofer humidity
+      const humidSched = calculateSchedule(state, baseIng);
+      const humidProof = humidSched.steps.find((s) => s.id === 'final_proof').duration;
+
+      state.fermentation.ambientHumidityPct = 30; // dry winter air
+      const drySched = calculateSchedule(state, baseIng);
+      const dryProof = drySched.steps.find((s) => s.id === 'final_proof').duration;
+
+      assert('Baseline 60% RH proof = 150m', baseProof === 150, `got ${baseProof}`);
+      assert('Higher humidity (85% RH) slightly shortens final proof', humidProof < baseProof, `85%=${humidProof}m vs 60%=${baseProof}m`);
+      assert('Lower humidity (30% RH) slightly lengthens final proof', dryProof > baseProof, `30%=${dryProof}m vs 60%=${baseProof}m`);
+    }
+
     const passed = results.filter((r) => r.pass).length;
     const summaryEl = document.getElementById('summary');
     summaryEl.innerHTML = passed === results.length

@@ -129,6 +129,7 @@ root.addEventListener('click', (e) => {
       if (mode === 'same_day') {
         s.fermentation.yeastPercent = 100;
         s.fermentation.ambientTempF = s.equipment.referenceTempF || 73;
+        s.fermentation.ambientHumidityPct = s.equipment.referenceHumidityPct ?? 60;
       } else if (mode === 'overnight') {
         s.fermentation.yeastPercent = 25;
       }
@@ -310,7 +311,11 @@ root.addEventListener('change', (e) => {
     const val = Number(el.value);
     if (!Number.isFinite(val)) return;
     store.update((s) => {
-      s.fermentation[field] = val;
+      if (field === 'ambientHumidityPct') {
+        s.fermentation[field] = Math.min(100, Math.max(10, Math.round(val)));
+      } else {
+        s.fermentation[field] = val;
+      }
     });
     return;
   }

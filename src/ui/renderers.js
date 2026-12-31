@@ -118,7 +118,11 @@ function renderControlsCard(state, ing, schedule) {
                      Room
                      <input type="number" min="55" max="95" step="1" data-action="set-ferment-field" data-field="ambientTempF" value="${fermentation.ambientTempF}" />°F
                    </label>
-                   <label class="checkbox-pill" title="Automatically adjust final proof duration based on kitchen temperature and yeast %">
+                   <label class="mini-field" title="Kitchen or proofer relative humidity (% RH)">
+                     Humidity
+                     <input type="number" min="10" max="100" step="1" data-action="set-ferment-field" data-field="ambientHumidityPct" value="${fermentation.ambientHumidityPct ?? 60}" />%
+                   </label>
+                   <label class="checkbox-pill" title="Automatically adjust final proof duration based on temperature, humidity, and yeast %">
                      <input type="checkbox" data-action="toggle-auto-proof" ${fermentation.autoAdjustProof ? 'checked' : ''} />
                      Auto-scale proof
                    </label>`
@@ -843,9 +847,12 @@ function renderEquipmentConfigCard(state) {
           <span class="field-help">Automatically divides dough evenly into multiple mixer batches and scales mixing time.</span>
         </div>
         <div class="field-card">
-          <label for="cfg-ref-temp">Baseline Proof Temperature (°F)</label>
-          <input id="cfg-ref-temp" type="number" class="input" min="60" max="90" step="1" data-action="set-equip-field" data-field="referenceTempF" value="${equipment.referenceTempF}" />
-          <span class="field-help">Reference temp where Final Proof takes its base duration (default 73°F = 2.5 hrs).</span>
+          <label for="cfg-ref-temp">Baseline Proof Temp (°F) &amp; Humidity (% RH)</label>
+          <div style="display:flex; gap:8px;">
+            <input id="cfg-ref-temp" type="number" class="input" style="flex:1;" min="60" max="90" step="1" data-action="set-equip-field" data-field="referenceTempF" value="${equipment.referenceTempF}" title="Baseline proof temperature (°F)" />
+            <input id="cfg-ref-hum" type="number" class="input" style="flex:1;" min="10" max="100" step="1" data-action="set-equip-field" data-field="referenceHumidityPct" value="${equipment.referenceHumidityPct ?? 60}" title="Baseline proof humidity (% RH)" />
+          </div>
+          <span class="field-help">Reference temp &amp; humidity where Final Proof takes its base duration (default 73°F, 60% RH = 2.5 hrs).</span>
         </div>
         <div class="field-card">
           <label for="cfg-bake-temp">Oven Bake Temperature (°F)</label>

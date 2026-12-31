@@ -590,20 +590,27 @@ function computeStepDuration(step, context) {
   const refBatch = Math.max(1, Number(step.referenceBatch) || 48);
 
   if (step.id === 'final_proof' && fermentation.mode !== 'overnight') {
+    const refTemp = Number(equipment.referenceTempF) || 73;
+    const refHum = Number(equipment.referenceHumidityPct) || 60;
+    const actualTemp = Number(fermentation.ambientTempF) || 73;
+    const actualHum = Number.isFinite(Number(fermentation.ambientHumidityPct))
+      ? Number(fermentation.ambientHumidityPct)
+      : refHum;
+    const yeastPct = Math.max(10, Number(fermentation.yeastPercent) || 100);
+
     if (fermentation.autoAdjustProof) {
-      const refTemp = Number(equipment.referenceTempF) || 73;
-      const actualTemp = Number(fermentation.ambientTempF) || 73;
-      const yeastPct = Math.max(10, Number(fermentation.yeastPercent) || 100);
       const tempFactor = Math.pow(2, (actualTemp - refTemp) / 15);
+      // Higher humidity keeps dough supple & gently speeds proofing (~6% per +15% RH)
+      const humidityFactor = Math.pow(1.06, (actualHum - refHum) / 15);
       const yeastFactor = Math.pow(yeastPct / 100, 0.75);
-      const adjusted = Math.max(minMins, Math.round(base / (tempFactor * yeastFactor)));
-      const note =
-        actualTemp === refTemp && yeastPct === 100
-          ? `${base}m baseline (${refTemp}°F, 100% yeast)`
-          : `${base}m adjusted for ${actualTemp}°F & ${yeastPct}% yeast`;
+      const adjusted = Math.max(minMins, Math.round(base / (tempFactor * humidityFactor * yeastFactor)));
+      const isBaseline = actualTemp === refTemp && actualHum === refHum && yeastPct === 100;
+      const note = isBaseline
+        ? `${base}m baseline (${refTemp}°F, ${refHum}% RH, 100% yeast)`
+        : `${base}m adjusted for ${actualTemp}°F, ${actualHum}% RH & ${yeastPct}% yeast`;
       return { duration: adjusted, formulaNote: note };
     }
-    return { duration: base, formulaNote: `Fixed ${base}m (auto-adjust off)` };
+    return { duration: base, formulaNote: `Fixed ${base}m (${actualTemp}°F, ${actualHum}% RH)` };
   }
 
   switch (step.scalingMode) {
@@ -678,6 +685,16 @@ function buildRoundsForWave(trays, startMs, roundMins, traysPerOvenLoad, trayInd
     });
   }
   return rounds;
+}
+
+function getHumidityTip(actualHum) {
+  if (actualHum < 50) {
+    return `Low humidity (${actualHum}% RH) — cover trays tightly or add a warm water pan to prevent dough skinning.`;
+  }
+  if (actualHum > 80) {
+    return `High humidity (${actualHum}% RH) — watch closely for faster proofing and a tackier dough surface.`;
+  }
+  return '';
 }
 
 /**
@@ -794,6 +811,10 @@ export function calculateSchedule(state, ingredientSummary) {
           ) {
             const minTray = trayPlan.allowedSizes[0];
             customNotes = `${trayPlan.plainOnFlavoredWave} Original ${trayPlan.plainOnFlavoredWave === 1 ? 'bread shares' : 'breads share'} a tray with flavored breads (< ${minTray} full tray), so all trays bake early enough for flavored breads to cool.`;
+          }
+          if (step.id === 'final_proof') {
+            const humTip = getHumidityTip(Number(fermentation.ambientHumidityPct ?? equipment.referenceHumidityPct ?? 60));
+            if (humTip) customNotes = `${step.notes} ${humTip}`;
           }
           mainChainDefs.push({ ...step, sourceStepId: step.id, duration, formulaNote, notes: customNotes });
         }
@@ -1158,7 +1179,12 @@ function calculateSplitWaveSchedule(
     } else {
       const { duration, formulaNote } = computeStepDuration(step, context);
       if (duration > 0) {
-        preBakeDefs.push({ ...step, sourceStepId: step.id, duration, formulaNote });
+        let stepNotes = step.notes;
+        if (step.id === 'final_proof') {
+          const humTip = getHumidityTip(Number(fermentation.ambientHumidityPct ?? state.equipment.referenceHumidityPct ?? 60));
+          if (humTip) stepNotes = `${step.notes} ${humTip}`;
+        }
+        preBakeDefs.push({ ...step, sourceStepId: step.id, duration, formulaNote, notes: stepNotes });
       }
     }
   }
