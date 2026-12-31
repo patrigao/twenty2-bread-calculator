@@ -11,8 +11,9 @@ An interactive web app for calculating scaled salt bread ingredient weights and 
   - **Specialty / Savory Flavors** (editable per-bread amounts): **Corn**, **Egg Sando**, **EBTB**
   - Add custom flavors or edit any ingredient anytime.
 - **Parallel Backward-Scheduling Timeline & Gantt Chart**:
-  - Works backward from your **Target Finish Date & Time** to show exact **Start Mixing** and **Oven Bake** times (including day-before labels for overnight bakes).
-  - Models **parallel / overlapping tracks** — e.g., **Oven Preheat** overlapping the end of **Final Proof**, and **Whipping Cream** overlapping **Baking & Cooling**.
+  - Works backward from your **Target Finish Date & Time** (default **5:00 PM**) to show exact **Start Mixing** and **Oven Bake** times (including day-before labels for overnight bakes).
+  - **Fresh-Original Split-Wave Baking**: Bakes **flavored breads first** so they have time to cool, get filled, and get packed, while **Original breads bake last** (overlapping with filling & packing flavored breads) so they finish right before final packing.
+  - Models **parallel / overlapping tracks** — **Oven Preheat** overlapping the end of **Final Proof**, **Whipping Cream** (`45m`) overlapping **Flavored Baking & Cooling**, and **Original Baking** overlapping **Filling & Packing Flavored**.
   - Scales **Shaping**, **Baking** (full-tray optimizer combining 9- and 12-bread trays to minimize total trays and eliminate unfilled trays, with optional auto-buffering and tray-by-tray oven round times), **Filling**, and **Packing** dynamically based on batch size.
   - Supports **Same-Day** (100% yeast, 73°F baseline with optional temp/yeast proof auto-scaling), **Overnight** (25% yeast cold proof + morning warm-up), and **Custom** fermentation modes.
 - **Fully Configurable & Offline-Ready**: Every recipe, flavor, equipment setting, and step timing/scaling rule can be customized and saved in `localStorage` (with JSON export/import, clipboard bake sheet copy, and print stylesheet). Zero build step required — deploy directly to GitHub Pages.

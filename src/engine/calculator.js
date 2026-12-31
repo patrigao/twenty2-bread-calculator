@@ -1,12 +1,12 @@
 // Pure, deterministic calculation engine for twenty2 Salt Bread Bake Planner.
-// Computes optimal full-tray spacing (with optional buffer), scaled dough & filling ingredients,
-// and a parallel backward-scheduled timeline.
+// Computes optimal full-tray spacing (with optional buffer and split Flavored/Original waves),
+// scaled dough & filling ingredients, and a parallel backward-scheduled timeline.
 
 const MS_PER_MIN = 60_000;
 
 export function parseLocalDateTime(str) {
   if (!str) return new Date();
-  const [datePart, timePart = '11:00'] = str.split('T');
+  const [datePart, timePart = '17:00'] = str.split('T');
   const [y, m, d] = datePart.split('-').map(Number);
   const [hh, mm] = timePart.split(':').map(Number);
   return new Date(y, (m || 1) - 1, d || 1, hh || 0, mm || 0, 0, 0);
@@ -75,20 +75,7 @@ export function formatTrayLayout(trays) {
     .join(' + ');
 }
 
-/**
- * Optimal tray spacing & buffering planner.
- *
- * When autoFillTrays is true:
- *   1. Uses the minimum possible number of trays m = ceil(target / max(allowedSizes)).
- *   2. Picks m full trays (each from allowedSizes) whose sum >= target with the SMALLEST
- *      total buffer (sum - target), so there are zero unfilled trays while preferring fewer trays.
- *   3. Tie-breaks equal buffer by preferring more evenly spaced tray sizes (minimum spread/variance).
- *
- * When autoFillTrays is false:
- *   Uses m = ceil(target / max(allowedSizes)) trays with zero buffer, spacing breads as evenly
- *   as possible across those m trays.
- */
-export function computeTrayPlan(targetBreads, rawTraySizes, autoFillTrays = true) {
+function normalizeTraySizes(rawTraySizes) {
   const cleaned = Array.from(
     new Set(
       (Array.isArray(rawTraySizes) ? rawTraySizes : [9, 12])
@@ -96,8 +83,23 @@ export function computeTrayPlan(targetBreads, rawTraySizes, autoFillTrays = true
         .filter((n) => Number.isFinite(n) && n > 0)
     )
   ).sort((a, b) => a - b);
+  return cleaned.length > 0 ? cleaned : [9, 12];
+}
 
-  const allowedSizes = cleaned.length > 0 ? cleaned : [9, 12];
+/**
+ * Optimal tray spacing & buffering planner for a single bread count.
+ *
+ * When autoFillTrays is true:
+ *   1. Uses the minimum possible number of trays m = ceil(target / max(allowedSizes)).
+ *   2. Picks m full trays (each from allowedSizes) whose sum >= target with the SMALLEST
+ *      total buffer (sum - target), so there are zero unfilled trays while preferring fewer trays.
+ *   3. Tie-breaks equal buffer by preferring more evenly spaced tray sizes.
+ *
+ * When autoFillTrays is false:
+ *   Uses m = ceil(target / max(allowedSizes)) trays with zero buffer, spaced evenly.
+ */
+export function computeTrayPlan(targetBreads, rawTraySizes, autoFillTrays = true) {
+  const allowedSizes = normalizeTraySizes(rawTraySizes);
   const maxCap = allowedSizes[allowedSizes.length - 1];
 
   if (targetBreads <= 0) {
@@ -117,7 +119,6 @@ export function computeTrayPlan(targetBreads, rawTraySizes, autoFillTrays = true
   const m = Math.ceil(targetBreads / maxCap);
 
   if (!autoFillTrays) {
-    // No buffering: distribute targetBreads evenly across m trays
     const base = Math.floor(targetBreads / m);
     const rem = targetBreads % m;
     const trays = Array.from({ length: m }, (_, i) => base + (i < rem ? 1 : 0));
@@ -135,7 +136,6 @@ export function computeTrayPlan(targetBreads, rawTraySizes, autoFillTrays = true
     };
   }
 
-  // Fast exact closed-form for 1 or 2 tray sizes (covers [9], [12], and default [9, 12])
   let chosenTrays = null;
 
   if (allowedSizes.length === 1) {
@@ -147,8 +147,6 @@ export function computeTrayPlan(targetBreads, rawTraySizes, autoFillTrays = true
     const smallCount = m - largeCount;
     chosenTrays = [...Array(largeCount).fill(large), ...Array(smallCount).fill(small)];
   } else {
-    // General DP for 3+ custom tray sizes: exact minimum sum >= target using exactly m trays,
-    // tie-breaking by minimum sum of squares (most evenly balanced trays).
     let dp = new Map([[0, { sq: 0, trays: [] }]]);
     for (let step = 0; step < m; step++) {
       const next = new Map();
@@ -193,6 +191,131 @@ export function computeTrayPlan(targetBreads, rawTraySizes, autoFillTrays = true
 }
 
 /**
+ * Plans trays across Wave 1 (Flavored — baked first to cool & fill) and Wave 2 (Fresh Original —
+ * baked last right before packing), while strictly honoring minimum total trays first and full trays.
+ */
+export function computeWaveTrayPlan(
+  filledTarget,
+  plainTarget,
+  rawTraySizes,
+  autoFillTrays = true,
+  bakeOriginalLast = true
+) {
+  const allowedSizes = normalizeTraySizes(rawTraySizes);
+  const maxCap = allowedSizes[allowedSizes.length - 1];
+  const targetTotal = filledTarget + plainTarget;
+
+  if (targetTotal <= 0) {
+    const empty = computeTrayPlan(0, allowedSizes, autoFillTrays);
+    return {
+      ...empty,
+      splitWaves: false,
+      flavoredTrays: [],
+      originalTrays: [],
+      flavoredWaveBreads: 0,
+      originalWaveBreads: 0,
+      plainOnFlavoredWave: 0,
+      flavoredLayoutLabel: '—',
+      originalLayoutLabel: '—',
+    };
+  }
+
+  // Single-wave when only plain, only flavored, or split baking disabled
+  if (!bakeOriginalLast || filledTarget <= 0 || plainTarget <= 0) {
+    const plan = computeTrayPlan(targetTotal, allowedSizes, autoFillTrays);
+    const isPlainOnly = filledTarget <= 0;
+    return {
+      ...plan,
+      splitWaves: false,
+      flavoredTrays: isPlainOnly ? [] : plan.trays,
+      originalTrays: isPlainOnly ? plan.trays : [],
+      flavoredWaveBreads: isPlainOnly ? 0 : plan.totalBakedBreads,
+      originalWaveBreads: isPlainOnly ? plan.totalBakedBreads : 0,
+      plainOnFlavoredWave: isPlainOnly ? 0 : plainTarget,
+      flavoredLayoutLabel: isPlainOnly ? '—' : plan.layoutLabel,
+      originalLayoutLabel: isPlainOnly ? plan.layoutLabel : '—',
+    };
+  }
+
+  const mMin = Math.ceil(targetTotal / maxCap);
+  const mFlav = Math.ceil(filledTarget / maxCap);
+  const mOrig = Math.ceil(plainTarget / maxCap);
+
+  // Case 1: Splitting into separate Flavored & Original tray plans uses the exact same minimum trays!
+  if (mFlav + mOrig <= mMin) {
+    const flavPlan = computeTrayPlan(filledTarget, allowedSizes, autoFillTrays);
+    const spareOnFlav = flavPlan.totalBakedBreads - filledTarget;
+    // Place plain breads into any leftover slots on Wave 1 so we don't inflate flavored cream counts
+    const plainOnFlavoredWave = Math.min(plainTarget, spareOnFlav);
+    const remainingPlain = plainTarget - plainOnFlavoredWave;
+
+    if (remainingPlain > 0) {
+      const origPlan = computeTrayPlan(remainingPlain, allowedSizes, autoFillTrays);
+      if (flavPlan.trayCount + origPlan.trayCount <= mMin) {
+        const allTrays = [...flavPlan.trays, ...origPlan.trays];
+        const totalBakedBreads = flavPlan.totalBakedBreads + origPlan.totalBakedBreads;
+        return {
+          allowedSizes,
+          autoFillTrays,
+          trayCount: allTrays.length,
+          trays: allTrays,
+          totalBakedBreads,
+          targetBreads: targetTotal,
+          bufferBreads: totalBakedBreads - targetTotal,
+          layoutLabel: formatTrayLayout(allTrays),
+          allTraysFull: flavPlan.allTraysFull && origPlan.allTraysFull,
+          splitWaves: true,
+          flavoredTrays: flavPlan.trays,
+          originalTrays: origPlan.trays,
+          flavoredWaveBreads: flavPlan.totalBakedBreads,
+          originalWaveBreads: origPlan.totalBakedBreads,
+          plainOnFlavoredWave,
+          flavoredLayoutLabel: flavPlan.layoutLabel,
+          originalLayoutLabel: origPlan.layoutLabel,
+        };
+      }
+    }
+  }
+
+  // Case 2: Separate plans would exceed mMin (e.g. 16F + 14O = 30 -> mMin=3, mFlav+mOrig=4).
+  // Keep strictly mMin trays via combinedPlan, then dedicate as many pure full trays as possible
+  // to Wave 2 (Original) so as many Original breads as possible still bake fresh right before packing.
+  const combined = computeTrayPlan(targetTotal, allowedSizes, autoFillTrays);
+  const effectivePlain = plainTarget + combined.bufferBreads;
+  const originalTrays = [];
+  const flavoredTrays = [];
+  let plainBudget = effectivePlain;
+
+  // Pick largest trays that fit within pure plainBudget for Wave 2
+  const sortedDesc = [...combined.trays].sort((a, b) => b - a);
+  for (const sz of sortedDesc) {
+    if (sz <= plainBudget) {
+      originalTrays.push(sz);
+      plainBudget -= sz;
+    } else {
+      flavoredTrays.push(sz);
+    }
+  }
+
+  const splitWaves = originalTrays.length > 0 && flavoredTrays.length > 0;
+  const flavoredWaveBreads = flavoredTrays.reduce((a, b) => a + b, 0);
+  const originalWaveBreads = originalTrays.reduce((a, b) => a + b, 0);
+
+  return {
+    ...combined,
+    trays: splitWaves ? [...flavoredTrays, ...originalTrays] : combined.trays,
+    splitWaves,
+    flavoredTrays: splitWaves ? flavoredTrays : combined.trays,
+    originalTrays: splitWaves ? originalTrays : [],
+    flavoredWaveBreads: splitWaves ? flavoredWaveBreads : combined.totalBakedBreads,
+    originalWaveBreads: splitWaves ? originalWaveBreads : 0,
+    plainOnFlavoredWave: splitWaves ? plainBudget : plainTarget,
+    flavoredLayoutLabel: formatTrayLayout(splitWaves ? flavoredTrays : combined.trays),
+    originalLayoutLabel: splitWaves ? formatTrayLayout(originalTrays) : '—',
+  };
+}
+
+/**
  * Splits totalBreads evenly into mixer bowls (e.g., 60 with max 36 -> [30, 30]).
  */
 export function computeMixerSplit(totalBreads, mixerMaxBreads) {
@@ -213,20 +336,28 @@ export function computeMixerSplit(totalBreads, mixerMaxBreads) {
 export function calculateIngredients(state) {
   const { doughRecipe, flavors, batchCounts, equipment, fermentation } = state;
 
-  // 1. Target counts entered by baker
+  // 1. Target counts entered by baker, split into filled vs plain
   let targetBreads = 0;
+  let targetFilled = 0;
+  let targetPlain = 0;
+
   for (const f of flavors) {
-    targetBreads += Math.max(0, Math.floor(Number(batchCounts[f.id]) || 0));
+    const c = Math.max(0, Math.floor(Number(batchCounts[f.id]) || 0));
+    targetBreads += c;
+    if (f.needsFilling) targetFilled += c;
+    else targetPlain += c;
   }
 
-  // 2. Optimal tray spacing & buffer breads
-  const trayPlan = computeTrayPlan(
-    targetBreads,
+  // 2. Optimal tray spacing & fresh-Original wave plan
+  const trayPlan = computeWaveTrayPlan(
+    targetFilled,
+    targetPlain,
     equipment.traySizes,
-    equipment.autoFillTrays !== false
+    equipment.autoFillTrays !== false,
+    equipment.bakeOriginalLast !== false
   );
 
-  // Determine which flavor receives any buffer breads (default Original / first flavor)
+  // Determine which flavor receives any buffer breads (default Original)
   const bufferFlavor =
     flavors.find((f) => f.id === equipment.bufferFlavorId) ||
     flavors.find((f) => f.id === 'original') ||
@@ -385,6 +516,8 @@ export function calculateIngredients(state) {
 
   return {
     targetBreads,
+    targetFilled,
+    targetPlain,
     bufferBreads: trayPlan.bufferBreads,
     bufferFlavorId: bufferFlavor ? bufferFlavor.id : null,
     bufferFlavorName: bufferFlavor ? bufferFlavor.name : 'Original',
@@ -433,7 +566,6 @@ function computeStepDuration(step, context) {
   const minMins = Math.max(0, Number(step.minMinutes) || 0);
   const refBatch = Math.max(1, Number(step.referenceBatch) || 48);
 
-  // Special temperature & yeast adjustment for Final Proof (same-day / custom mode)
   if (step.id === 'final_proof' && fermentation.mode !== 'overnight') {
     if (fermentation.autoAdjustProof) {
       const refTemp = Number(equipment.referenceTempF) || 73;
@@ -497,8 +629,38 @@ function computeStepDuration(step, context) {
   }
 }
 
+function buildRoundsForWave(trays, startMs, roundMins, traysPerOvenLoad, trayIndexOffset, waveTag) {
+  const rounds = [];
+  const ovenRounds = Math.ceil(trays.length / traysPerOvenLoad);
+  for (let r = 0; r < ovenRounds; r++) {
+    const sliceStart = r * traysPerOvenLoad;
+    const slice = trays.slice(sliceStart, sliceStart + traysPerOvenLoad);
+    const count = slice.reduce((a, b) => a + b, 0);
+    const rStart = startMs + r * roundMins * MS_PER_MIN;
+    const rEnd = rStart + roundMins * MS_PER_MIN;
+    const firstTray = trayIndexOffset + sliceStart + 1;
+    const lastTray = trayIndexOffset + sliceStart + slice.length;
+    const label = firstTray === lastTray ? `Tray ${firstTray}` : `Trays ${firstTray}–${lastTray}`;
+    const trayBreakdown = slice.length > 1 ? slice.join('+') : `${slice[0]}`;
+    rounds.push({
+      round: r + 1,
+      wave: waveTag,
+      label,
+      trays: slice,
+      trayBreakdown,
+      breads: count,
+      startMs: rStart,
+      endMs: rEnd,
+      duration: roundMins,
+    });
+  }
+  return rounds;
+}
+
 /**
- * Backward-schedules all enabled steps from Target Finish Time, supporting parallel tracks.
+ * Backward-schedules all enabled steps from Target Finish Time, supporting parallel tracks
+ * AND split-wave baking (Flavored bakes first to cool/fill/pack; Original bakes last while
+ * flavored breads are being filled & packed, finishing right before final packing).
  */
 export function calculateSchedule(state, ingredientSummary) {
   const { totalBreads, filledBreads, creamBreads, mixerSplit, trayPlan } = ingredientSummary;
@@ -519,6 +681,8 @@ export function calculateSchedule(state, ingredientSummary) {
       ovenRounds: 0,
       trayPlan,
       bakeRounds: [],
+      flavoredBakeRounds: [],
+      originalBakeRounds: [],
       steps: [],
       milestones: {},
     };
@@ -526,7 +690,10 @@ export function calculateSchedule(state, ingredientSummary) {
 
   const traysPerOvenLoad = Math.max(1, Math.floor(Number(equipment.traysPerOvenLoad) || 1));
   const traysNeeded = trayPlan.trayCount;
-  const ovenRounds = Math.ceil(traysNeeded / traysPerOvenLoad);
+  const ovenRounds = trayPlan.splitWaves
+    ? Math.ceil(trayPlan.flavoredTrays.length / traysPerOvenLoad) +
+      Math.ceil(trayPlan.originalTrays.length / traysPerOvenLoad)
+    : Math.ceil(traysNeeded / traysPerOvenLoad);
 
   const context = {
     totalBreads,
@@ -540,7 +707,24 @@ export function calculateSchedule(state, ingredientSummary) {
     equipment,
   };
 
-  // Build main sequential chain (expanding final_proof in overnight mode)
+  const stepDefById = new Map(steps.map((s) => [s.id, s]));
+  const bakeStepDef = stepDefById.get('baking');
+  const roundMins = Math.max(1, Number(bakeStepDef?.baseMinutes) || 30);
+
+  // Split-wave fresh-Original schedule path (when both Flavored trays & Original trays exist and Baking is enabled)
+  if (trayPlan.splitWaves && bakeStepDef?.enabled) {
+    return calculateSplitWaveSchedule(
+      state,
+      ingredientSummary,
+      context,
+      targetFinishMs,
+      traysPerOvenLoad,
+      roundMins,
+      ovenRounds
+    );
+  }
+
+  // Standard single-wave parallel schedule (plain-only, flavored-only, or bakeOriginalLast off)
   const mainChainDefs = [];
   const parallelDefs = [];
 
@@ -548,6 +732,8 @@ export function calculateSchedule(state, ingredientSummary) {
     if (!step.enabled) continue;
     if (step.requiresCream && creamBreads === 0) continue;
     if (step.requiresFilled && filledBreads === 0) continue;
+    // In plain-only mode with bakeOriginalLast enabled, skip cooling before packing so Original stays hot
+    if (step.id === 'cooling' && filledBreads === 0 && equipment.bakeOriginalLast !== false) continue;
 
     if (step.anchor === 'dough_chain') {
       if (step.id === 'final_proof' && fermentation.mode === 'overnight') {
@@ -587,7 +773,6 @@ export function calculateSchedule(state, ingredientSummary) {
     }
   }
 
-  // 1. Schedule main chain backward from targetFinishMs
   let cursorMs = targetFinishMs;
   const scheduledMain = [];
 
@@ -611,34 +796,17 @@ export function calculateSchedule(state, ingredientSummary) {
   const packStep = byId.get('packing');
   const coolStep = byId.get('cooling');
 
-  // Generate per-oven-round breakdown using the exact spaced tray sizes
-  const bakeRounds = [];
-  if (bakeStep) {
-    const roundMins = Math.max(1, Number(steps.find((s) => s.id === 'baking')?.baseMinutes) || 30);
-    for (let r = 0; r < ovenRounds; r++) {
-      const sliceStart = r * traysPerOvenLoad;
-      const slice = trayPlan.trays.slice(sliceStart, sliceStart + traysPerOvenLoad);
-      const count = slice.reduce((a, b) => a + b, 0);
-      const startMs = bakeStep.startMs + r * roundMins * MS_PER_MIN;
-      const endMs = startMs + roundMins * MS_PER_MIN;
-      const firstTray = sliceStart + 1;
-      const lastTray = sliceStart + slice.length;
-      const label = firstTray === lastTray ? `Tray ${firstTray}` : `Trays ${firstTray}–${lastTray}`;
-      const trayBreakdown = slice.length > 1 ? slice.join('+') : `${slice[0]}`;
-      bakeRounds.push({
-        round: r + 1,
-        label,
-        trays: slice,
-        trayBreakdown,
-        breads: count,
-        startMs,
-        endMs,
-        duration: roundMins,
-      });
-    }
-  }
+  const bakeRounds = bakeStep
+    ? buildRoundsForWave(
+        trayPlan.trays,
+        bakeStep.startMs,
+        roundMins,
+        traysPerOvenLoad,
+        0,
+        filledBreads === 0 ? 'original' : 'combined'
+      )
+    : [];
 
-  // 2. Schedule parallel steps anchored to their target milestone
   const scheduledParallel = parallelDefs.map((def) => {
     let endMs = targetFinishMs;
     let anchorLabel = 'Target Finish';
@@ -676,7 +844,6 @@ export function calculateSchedule(state, ingredientSummary) {
     };
   });
 
-  // Combine & sort chronologically (tie-break: main chain before parallel, then longer first)
   const allSteps = [...scheduledMain, ...scheduledParallel].sort((a, b) => {
     if (a.startMs !== b.startMs) return a.startMs - b.startMs;
     if (a.isParallel !== b.isParallel) return a.isParallel ? 1 : -1;
@@ -690,6 +857,7 @@ export function calculateSchedule(state, ingredientSummary) {
 
   return {
     empty: false,
+    splitWaves: false,
     targetFinishMs,
     scheduleStartMs,
     wallClockMinutes,
@@ -699,13 +867,363 @@ export function calculateSchedule(state, ingredientSummary) {
     ovenRounds,
     trayPlan,
     bakeRounds,
+    flavoredBakeRounds: filledBreads > 0 ? bakeRounds : [],
+    originalBakeRounds: filledBreads === 0 ? bakeRounds : [],
     steps: allSteps,
     milestones: {
       startMixMs: byId.get('mixing')?.startMs ?? scheduleStartMs,
       bakeStartMs: bakeStep?.startMs ?? null,
       bakeEndMs: bakeStep?.endMs ?? null,
+      originalBakeStartMs: filledBreads === 0 ? bakeStep?.startMs ?? null : null,
+      originalBakeEndMs: filledBreads === 0 ? bakeStep?.endMs ?? null : null,
       fillStartMs: fillStep?.startMs ?? null,
       packStartMs: packStep?.startMs ?? null,
+    },
+  };
+}
+
+/**
+ * Split-wave backward scheduler:
+ * - Wave 1 (Flavored Trays) bakes first, then cools, gets filled, and gets packed.
+ * - Wave 2 (Fresh Original Trays) bakes as late as possible — finishing right at
+ *   (Target Finish - Original Packing Time) — overlapping with Filling & Packing Flavored breads!
+ */
+function calculateSplitWaveSchedule(
+  state,
+  ingredientSummary,
+  context,
+  targetFinishMs,
+  traysPerOvenLoad,
+  roundMins,
+  totalOvenRounds
+) {
+  const { totalBreads, filledBreads, creamBreads, trayPlan } = ingredientSummary;
+  const { fermentation, steps } = state;
+
+  const byDefId = new Map(steps.map((s) => [s.id, s]));
+  const scheduled = [];
+
+  // 1. Split Packing into Pack Flavored (while Original bakes) + Pack Original (final step)
+  const packDef = byDefId.get('packing');
+  let packOrigMins = 0;
+  let packFlavMins = 0;
+  let packTotalMins = 0;
+
+  if (packDef?.enabled) {
+    packTotalMins = computeStepDuration(packDef, context).duration;
+    if (packTotalMins > 0) {
+      const origRatio = trayPlan.originalWaveBreads / Math.max(1, totalBreads);
+      packOrigMins = Math.min(packTotalMins, Math.max(2, Math.round(packTotalMins * origRatio)));
+      packFlavMins = Math.max(0, packTotalMins - packOrigMins);
+    }
+  }
+
+  const packOrigEndMs = targetFinishMs;
+  const packOrigStartMs = packOrigEndMs - packOrigMins * MS_PER_MIN;
+
+  if (packOrigMins > 0) {
+    scheduled.push({
+      ...packDef,
+      id: 'packing_original',
+      sourceStepId: 'packing',
+      name: 'Pack Original Breads (Fresh)',
+      track: 'packing',
+      duration: packOrigMins,
+      formulaNote: `${packOrigMins}m of ${packTotalMins}m pack (${trayPlan.originalWaveBreads} fresh original)`,
+      notes: 'Box fresh Original salt breads straight from the final bake.',
+      startMs: packOrigStartMs,
+      endMs: packOrigEndMs,
+      isParallel: false,
+      overlapsWith: [],
+    });
+  }
+
+  // 2. Wave 2: Bake Original right before Pack Original (as fresh as possible!)
+  const bakeDef = byDefId.get('baking');
+  const origOvenRounds = Math.ceil(trayPlan.originalTrays.length / traysPerOvenLoad);
+  const bakeOrigMins = origOvenRounds * roundMins;
+  const bakeOrigEndMs = packOrigStartMs;
+  const bakeOrigStartMs = bakeOrigEndMs - bakeOrigMins * MS_PER_MIN;
+
+  const originalBakeRounds = buildRoundsForWave(
+    trayPlan.originalTrays,
+    bakeOrigStartMs,
+    roundMins,
+    traysPerOvenLoad,
+    trayPlan.flavoredTrays.length,
+    'original'
+  );
+
+  const bakeOrigStep = {
+    ...bakeDef,
+    id: 'baking_original',
+    sourceStepId: 'baking',
+    name: 'Bake Original Trays (Fresh)',
+    track: 'oven',
+    duration: bakeOrigMins,
+    formulaNote: `${origOvenRounds} ${origOvenRounds === 1 ? 'round' : 'rounds'} × ${roundMins}m (${trayPlan.originalLayoutLabel} · ${trayPlan.originalWaveBreads} breads)`,
+    notes: 'Baked last right before packing for peak freshness. Keep shaped original trays chilled until bake time.',
+    startMs: bakeOrigStartMs,
+    endMs: bakeOrigEndMs,
+    isParallel: true,
+    anchorLabel: 'Fresh before Packing',
+    overlapsWith: [],
+  };
+  scheduled.push(bakeOrigStep);
+
+  // 3. Flavored post-bake chain (Cool -> Fill -> Pack Flavored)
+  const coolDef = byDefId.get('cooling');
+  const fillDef = byDefId.get('filling');
+  const coolMins = coolDef?.enabled ? computeStepDuration(coolDef, context).duration : 0;
+  const fillCalc =
+    fillDef?.enabled && filledBreads > 0
+      ? computeStepDuration(fillDef, context)
+      : { duration: 0, formulaNote: '' };
+  const fillMins = fillCalc.duration;
+
+  // Latest end for Pack Flavored is when Pack Original starts (so baker finishes packing flavored right as Original comes out)
+  const latestFlavChainEndMs = packOrigStartMs;
+  const flavPostBakeTotalMins = coolMins + fillMins + packFlavMins;
+  const latestBakeFlavEndFromCoolingMs = latestFlavChainEndMs - flavPostBakeTotalMins * MS_PER_MIN;
+
+  // Wave 1 (Bake Flavored) must finish before BOTH:
+  //   (a) cooling/filling/packing starts, AND
+  //   (b) oven is needed for Wave 2 (Bake Original)!
+  const bakeFlavEndMs = Math.min(latestBakeFlavEndFromCoolingMs, bakeOrigStartMs);
+
+  const flavOvenRounds = Math.ceil(trayPlan.flavoredTrays.length / traysPerOvenLoad);
+  const bakeFlavMins = flavOvenRounds * roundMins;
+  const bakeFlavStartMs = bakeFlavEndMs - bakeFlavMins * MS_PER_MIN;
+
+  const flavoredBakeRounds = buildRoundsForWave(
+    trayPlan.flavoredTrays,
+    bakeFlavStartMs,
+    roundMins,
+    traysPerOvenLoad,
+    0,
+    'flavored'
+  );
+
+  const mixedNote =
+    trayPlan.plainOnFlavoredWave > 0
+      ? `Includes ${trayPlan.plainOnFlavoredWave} original to fill tray space; remaining ${trayPlan.originalWaveBreads} original bake fresh last.`
+      : 'Flavored breads bake first so they have time to cool before cream filling.';
+
+  const bakeFlavStep = {
+    ...bakeDef,
+    id: 'baking_flavored',
+    sourceStepId: 'baking',
+    name: 'Bake Flavored Trays',
+    track: 'oven',
+    duration: bakeFlavMins,
+    formulaNote: `${flavOvenRounds} ${flavOvenRounds === 1 ? 'round' : 'rounds'} × ${roundMins}m (${trayPlan.flavoredLayoutLabel} · ${trayPlan.flavoredWaveBreads} breads)`,
+    notes: mixedNote,
+    startMs: bakeFlavStartMs,
+    endMs: bakeFlavEndMs,
+    isParallel: false,
+    overlapsWith: [],
+  };
+  scheduled.push(bakeFlavStep);
+
+  // Schedule Cool -> Fill -> Pack Flavored starting right after Bake Flavored finishes!
+  let postCursorMs = bakeFlavEndMs;
+
+  let coolStep = null;
+  if (coolMins > 0) {
+    coolStep = {
+      ...coolDef,
+      id: 'cooling',
+      sourceStepId: 'cooling',
+      name: 'Cool Flavored Breads',
+      track: 'dough',
+      duration: coolMins,
+      formulaNote: `Fixed ${coolMins}m (flavored wave)`,
+      notes: 'Cool baked flavored trays completely before piping whipped cream.',
+      startMs: postCursorMs,
+      endMs: postCursorMs + coolMins * MS_PER_MIN,
+      isParallel: false,
+      overlapsWith: [],
+    };
+    scheduled.push(coolStep);
+    postCursorMs = coolStep.endMs;
+  }
+
+  let fillStep = null;
+  if (fillMins > 0) {
+    fillStep = {
+      ...fillDef,
+      id: 'filling',
+      sourceStepId: 'filling',
+      name: 'Pipe & Fill Flavored Breads',
+      track: 'filling',
+      duration: fillMins,
+      formulaNote: fillCalc.formulaNote,
+      startMs: postCursorMs,
+      endMs: postCursorMs + fillMins * MS_PER_MIN,
+      isParallel: false,
+      overlapsWith: [],
+    };
+    scheduled.push(fillStep);
+    postCursorMs = fillStep.endMs;
+  }
+
+  let packFlavStep = null;
+  if (packFlavMins > 0) {
+    packFlavStep = {
+      ...packDef,
+      id: 'packing_flavored',
+      sourceStepId: 'packing',
+      name: 'Pack Flavored Breads',
+      track: 'packing',
+      duration: packFlavMins,
+      formulaNote: `${packFlavMins}m of ${packTotalMins}m pack (${trayPlan.flavoredWaveBreads} flavored wave)`,
+      notes: 'Box filled breads while Original trays finish baking.',
+      startMs: postCursorMs,
+      endMs: postCursorMs + packFlavMins * MS_PER_MIN,
+      isParallel: false,
+      overlapsWith: [],
+    };
+    scheduled.push(packFlavStep);
+    postCursorMs = packFlavStep.endMs;
+  }
+
+  // Record which flavored post-bake steps overlap with Bake Original
+  const postBakeSteps = [coolStep, fillStep, packFlavStep].filter(Boolean);
+  bakeOrigStep.overlapsWith = postBakeSteps
+    .filter((s) => s.startMs < bakeOrigStep.endMs && s.endMs > bakeOrigStep.startMs)
+    .map((s) => s.name);
+
+  // 4. Pre-bake Dough Chain backward from bakeFlavStartMs (Mixing -> Bulk -> Shaping -> Proof)
+  const preBakeIds = ['mixing', 'bulk_rise', 'shaping', 'final_proof'];
+  const preBakeDefs = [];
+  for (const sid of preBakeIds) {
+    const step = byDefId.get(sid);
+    if (!step?.enabled) continue;
+    if (step.id === 'final_proof' && fermentation.mode === 'overnight') {
+      const chillMins = Math.max(60, Math.round((Number(fermentation.overnightChillHours) || 10) * 60));
+      const warmupMins = Math.max(0, Math.round(Number(fermentation.overnightWarmupMinutes) || 0));
+      preBakeDefs.push({
+        ...step,
+        id: 'overnight_chill',
+        sourceStepId: 'final_proof',
+        name: 'Overnight Cold Proof (Fridge)',
+        duration: chillMins,
+        formulaNote: `${fermentation.overnightChillHours}h fridge retard (${fermentation.yeastPercent}% yeast)`,
+        notes: `Cold-retard shaped breads overnight with ${fermentation.yeastPercent}% yeast.`,
+      });
+      if (warmupMins > 0) {
+        preBakeDefs.push({
+          ...step,
+          id: 'morning_warmup',
+          sourceStepId: 'final_proof',
+          name: 'Morning Warm-Up & Proof',
+          duration: warmupMins,
+          formulaNote: `${warmupMins}m morning proof before bake`,
+          notes: 'Remove flavored trays from fridge first; keep original trays chilled until their bake wave.',
+        });
+      }
+    } else {
+      const { duration, formulaNote } = computeStepDuration(step, context);
+      if (duration > 0) {
+        preBakeDefs.push({ ...step, sourceStepId: step.id, duration, formulaNote });
+      }
+    }
+  }
+
+  let preCursorMs = bakeFlavStartMs;
+  const scheduledPre = [];
+  for (let i = preBakeDefs.length - 1; i >= 0; i--) {
+    const def = preBakeDefs[i];
+    const endMs = preCursorMs;
+    const startMs = endMs - def.duration * MS_PER_MIN;
+    preCursorMs = startMs;
+    scheduledPre.unshift({
+      ...def,
+      startMs,
+      endMs,
+      isParallel: false,
+      overlapsWith: [],
+    });
+  }
+  scheduled.push(...scheduledPre);
+
+  // 5. Parallel steps (Preheat before Bake Flavored, Whip Cream before Fill, plus any custom parallel steps)
+  const mainForOverlap = [...scheduledPre, bakeFlavStep, ...postBakeSteps];
+  for (const step of steps) {
+    if (!step.enabled || step.anchor === 'dough_chain') continue;
+    if (step.requiresCream && creamBreads === 0) continue;
+    if (step.requiresFilled && filledBreads === 0) continue;
+
+    const { duration, formulaNote } = computeStepDuration(step, context);
+    if (duration <= 0) continue;
+
+    let endMs = targetFinishMs;
+    let anchorLabel = 'Target Finish';
+
+    if (step.anchor === 'before_bake') {
+      endMs = bakeFlavStartMs;
+      anchorLabel = 'Before Flavored Bake';
+    } else if (step.anchor === 'before_fill') {
+      endMs = fillStep ? fillStep.startMs : packFlavStep ? packFlavStep.startMs : packOrigStartMs;
+      anchorLabel = 'Ready for Filling';
+    }
+
+    const startMs = endMs - duration * MS_PER_MIN;
+    const overlapsWith = mainForOverlap
+      .filter((m) => m.startMs < endMs && m.endMs > startMs)
+      .map((m) => m.name);
+
+    scheduled.push({
+      ...step,
+      sourceStepId: step.id,
+      duration,
+      formulaNote,
+      startMs,
+      endMs,
+      isParallel: true,
+      anchorLabel,
+      overlapsWith,
+    });
+  }
+
+  // Sort chronologically
+  const allSteps = scheduled.sort((a, b) => {
+    if (a.startMs !== b.startMs) return a.startMs - b.startMs;
+    if (a.isParallel !== b.isParallel) return a.isParallel ? 1 : -1;
+    return b.duration - a.duration;
+  });
+
+  const scheduleStartMs = allSteps.reduce((min, s) => Math.min(min, s.startMs), targetFinishMs);
+  const wallClockMinutes = Math.round((targetFinishMs - scheduleStartMs) / MS_PER_MIN);
+  const sequentialMinutes = allSteps.reduce((sum, s) => sum + s.duration, 0);
+  const timeSavedMinutes = Math.max(0, sequentialMinutes - wallClockMinutes);
+
+  const mixStep = scheduledPre.find((s) => s.id === 'mixing');
+  const allBakeRounds = [...flavoredBakeRounds, ...originalBakeRounds];
+
+  return {
+    empty: false,
+    splitWaves: true,
+    targetFinishMs,
+    scheduleStartMs,
+    wallClockMinutes,
+    sequentialMinutes,
+    timeSavedMinutes,
+    traysNeeded: trayPlan.trayCount,
+    ovenRounds: totalOvenRounds,
+    trayPlan,
+    bakeRounds: allBakeRounds,
+    flavoredBakeRounds,
+    originalBakeRounds,
+    steps: allSteps,
+    milestones: {
+      startMixMs: mixStep?.startMs ?? scheduleStartMs,
+      bakeStartMs: bakeFlavStartMs,
+      bakeEndMs: bakeOrigEndMs,
+      originalBakeStartMs: bakeOrigStartMs,
+      originalBakeEndMs: bakeOrigEndMs,
+      fillStartMs: fillStep?.startMs ?? null,
+      packStartMs: packFlavStep?.startMs ?? packOrigStartMs,
     },
   };
 }

@@ -42,13 +42,19 @@ export function buildBakeSheetText(state, ing, schedule) {
   lines.push('');
 
   lines.push(`=== SCHEDULE (Start: ${formatDateTimeShort(schedule.scheduleStartMs, schedule.targetFinishMs)}) ===`);
+  const roundsMap = {
+    baking: schedule.bakeRounds,
+    baking_flavored: schedule.flavoredBakeRounds,
+    baking_original: schedule.originalBakeRounds,
+  };
   for (const s of schedule.steps) {
     const start = formatDateTimeShort(s.startMs, schedule.targetFinishMs);
     const end = formatDateTimeShort(s.endMs, schedule.targetFinishMs);
     const parallelTag = s.isParallel ? ` [PARALLEL · ${s.anchorLabel}]` : '';
     lines.push(`[ ] ${start} - ${end} (${formatDuration(s.duration)})  ${s.name}${parallelTag}`);
-    if (s.id === 'baking' && schedule.bakeRounds.length > 0) {
-      for (const rd of schedule.bakeRounds) {
+    const stepRounds = roundsMap[s.id] || [];
+    if (stepRounds.length > 0) {
+      for (const rd of stepRounds) {
         const detail = rd.trays.length > 1 ? `${rd.trayBreakdown} = ${rd.breads}` : `${rd.breads}`;
         lines.push(
           `      • ${rd.label} (${detail} breads): ${formatDateTimeShort(rd.startMs, schedule.targetFinishMs)} - ${formatDateTimeShort(rd.endMs, schedule.targetFinishMs)}`

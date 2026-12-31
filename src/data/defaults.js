@@ -1,7 +1,7 @@
 // Default recipes, flavor variations, equipment, and timing rules
 // Derived from the twenty2 spreadsheet (70g salt bread recipe) + baker specifications.
 
-export const SCHEMA_VERSION = 1;
+export const SCHEMA_VERSION = 2;
 
 export const DEFAULT_DOUGH_RECIPE = {
   name: '70g Salt Bread Dough',
@@ -157,6 +157,7 @@ export const DEFAULT_FLAVORS = [
 export const DEFAULT_EQUIPMENT = {
   traySizes: [9, 12],        // allowed full-tray sizes (optimizer prefers fewer trays, then smallest buffer)
   autoFillTrays: true,       // buffer extra breads so every tray is completely full
+  bakeOriginalLast: true,    // bake flavored first (to cool/fill) and Original last right before packing
   bufferFlavorId: 'original',// which flavor receives any extra buffer breads
   traysPerOvenLoad: 1,       // how many trays bake simultaneously
   mixerMaxBreads: 0,         // 0 = no split (single mixer batch); >0 splits dough & scales mixing
@@ -324,9 +325,9 @@ export const DEFAULT_BATCH_COUNTS = {
 };
 
 export function getDefaultFinishDateTimeLocal() {
-  // Default to tomorrow at 11:00 AM (matches the twenty2 "finish by 11" workflow)
+  // Default to tomorrow at 5:00 PM
   const now = new Date();
-  const target = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1, 11, 0, 0, 0);
+  const target = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1, 17, 0, 0, 0);
   const pad = (n) => String(n).padStart(2, '0');
   return `${target.getFullYear()}-${pad(target.getMonth() + 1)}-${pad(target.getDate())}T${pad(target.getHours())}:${pad(target.getMinutes())}`;
 }

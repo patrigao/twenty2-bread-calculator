@@ -10,18 +10,31 @@ function loadInitialState() {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (!raw) return fallback;
     const parsed = JSON.parse(raw);
-    if (!parsed || parsed.schemaVersion !== SCHEMA_VERSION) return fallback;
+    if (!parsed || typeof parsed !== 'object') return fallback;
 
-    // Shallow-safe merge so any newly added keys still get defaults
+    const isOldSchema = parsed.schemaVersion !== SCHEMA_VERSION;
+
+    // Shallow-safe merge so any newly added keys still get defaults while preserving user edits
     const mergedEquipment = { ...fallback.equipment, ...(parsed.equipment || {}) };
     if (!Array.isArray(mergedEquipment.traySizes) || mergedEquipment.traySizes.length === 0) {
       mergedEquipment.traySizes = [...fallback.equipment.traySizes];
     }
+    if (typeof mergedEquipment.bakeOriginalLast !== 'boolean') {
+      mergedEquipment.bakeOriginalLast = true;
+    }
     delete mergedEquipment.traySize;
+
+    // If upgrading from v1 where default finish was 11:00, migrate default finish to 17:00
+    let targetFinish = parsed.targetFinish || fallback.targetFinish;
+    if (isOldSchema && typeof targetFinish === 'string' && targetFinish.endsWith('T11:00')) {
+      targetFinish = targetFinish.replace(/T11:00$/, 'T17:00');
+    }
 
     return {
       ...fallback,
       ...parsed,
+      schemaVersion: SCHEMA_VERSION,
+      targetFinish,
       batchCounts: { ...fallback.batchCounts, ...(parsed.batchCounts || {}) },
       doughRecipe: {
         ...fallback.doughRecipe,

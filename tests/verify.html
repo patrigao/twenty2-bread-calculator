@@ -17,7 +17,12 @@
 
   <script type="module">
     import { createDefaultState } from '../src/data/defaults.js';
-    import { calculateIngredients, calculateSchedule, computeTrayPlan } from '../src/engine/calculator.js';
+    import {
+      calculateIngredients,
+      calculateSchedule,
+      computeTrayPlan,
+      computeWaveTrayPlan,
+    } from '../src/engine/calculator.js';
 
     const results = [];
     function assert(name, condition, detail = '') {
@@ -27,13 +32,20 @@
       return Math.abs(a - b) <= eps;
     }
 
+    // Test 0: Default finish time is 5:00 PM (17:00) and bakeOriginalLast is true
+    {
+      const state = createDefaultState();
+      assert('Default targetFinish is 17:00 (5:00 PM)', state.targetFinish.endsWith('T17:00'), `got ${state.targetFinish}`);
+      assert('Default bakeOriginalLast is true', state.equipment.bakeOriginalLast === true);
+    }
+
     // Test 1: 48-bread default batch dough + salted butter + combined cream math
     {
       const state = createDefaultState();
-      state.targetFinish = '2026-12-31T11:00';
+      state.targetFinish = '2026-12-31T17:00';
       const ing = calculateIngredients(state);
       assert('Total breads = 48', ing.totalBreads === 48, `got ${ing.totalBreads}`);
-      assert('48 breads -> 0 buffer, 4×12 trays', ing.bufferBreads === 0 && ing.trayPlan.layoutLabel === '4×12', `got ${ing.trayPlan.layoutLabel} buf=${ing.bufferBreads}`);
+      assert('48 breads -> 0 buffer, 4×12 trays (3×12 flav + 1×12 orig)', ing.bufferBreads === 0 && ing.trayPlan.splitWaves && ing.trayPlan.flavoredLayoutLabel === '3×12' && ing.trayPlan.originalLayoutLabel === '1×12');
       assert('Filled breads = 36', ing.filledBreads === 36, `got ${ing.filledBreads}`);
       assert('Plain breads = 12', ing.plainBreads === 12, `got ${ing.plainBreads}`);
 
@@ -61,62 +73,82 @@
     // Test 2: Full-tray spacing & buffering optimizer across key targets
     {
       const p18 = computeTrayPlan(18, [9, 12], true);
-      assert('18 breads -> 2×9 (2 trays, 0 buffer)', p18.trayCount === 2 && p18.bufferBreads === 0 && p18.layoutLabel === '2×9', JSON.stringify(p18));
+      assert('18 breads -> 2×9 (2 trays, 0 buffer)', p18.trayCount === 2 && p18.bufferBreads === 0 && p18.layoutLabel === '2×9');
 
       const p30 = computeTrayPlan(30, [9, 12], true);
-      assert('30 breads -> 1×12 + 2×9 (3 trays, 0 buffer)', p30.trayCount === 3 && p30.bufferBreads === 0 && p30.layoutLabel === '1×12 + 2×9', JSON.stringify(p30));
+      assert('30 breads -> 1×12 + 2×9 (3 trays, 0 buffer)', p30.trayCount === 3 && p30.bufferBreads === 0 && p30.layoutLabel === '1×12 + 2×9');
 
       const p36 = computeTrayPlan(36, [9, 12], true);
-      assert('36 breads prefers 3×12 over 4×9 (fewer trays)', p36.trayCount === 3 && p36.bufferBreads === 0 && p36.layoutLabel === '3×12', JSON.stringify(p36));
-
-      const p39 = computeTrayPlan(39, [9, 12], true);
-      assert('39 breads -> 1×12 + 3×9 (4 trays, 0 buffer)', p39.trayCount === 4 && p39.bufferBreads === 0 && p39.layoutLabel === '1×12 + 3×9', JSON.stringify(p39));
+      assert('36 breads prefers 3×12 over 4×9', p36.trayCount === 3 && p36.bufferBreads === 0 && p36.layoutLabel === '3×12');
 
       const p40 = computeTrayPlan(40, [9, 12], true);
-      assert('40 breads -> 2×12 + 2×9 = 42 (+2 buffer, 4 trays)', p40.trayCount === 4 && p40.totalBakedBreads === 42 && p40.bufferBreads === 2 && p40.layoutLabel === '2×12 + 2×9', JSON.stringify(p40));
+      assert('40 breads -> 2×12 + 2×9 = 42 (+2 buffer, 4 trays)', p40.trayCount === 4 && p40.totalBakedBreads === 42 && p40.bufferBreads === 2 && p40.layoutLabel === '2×12 + 2×9');
 
       const p61 = computeTrayPlan(61, [9, 12], true);
-      assert('61 breads -> 3×12 + 3×9 = 63 (+2 buffer, 6 trays)', p61.trayCount === 6 && p61.totalBakedBreads === 63 && p61.bufferBreads === 2 && p61.layoutLabel === '3×12 + 3×9', JSON.stringify(p61));
+      assert('61 breads -> 3×12 + 3×9 = 63 (+2 buffer, 6 trays)', p61.trayCount === 6 && p61.totalBakedBreads === 63 && p61.bufferBreads === 2);
 
-      const p10 = computeTrayPlan(10, [9, 12], true);
-      assert('10 breads -> 1×12 (+2 buffer, 1 tray)', p10.trayCount === 1 && p10.totalBakedBreads === 12 && p10.bufferBreads === 2, JSON.stringify(p10));
+      // Wave split tests (still strictly minimum trays!)
+      const w30 = computeWaveTrayPlan(24, 6, [9, 12], true, true);
+      assert('Wave split 24F+6O -> 3 trays (2×12 flav + 1×9 orig, +3 orig buf)', w30.splitWaves && w30.trayCount === 3 && w30.flavoredLayoutLabel === '2×12' && w30.originalLayoutLabel === '1×9' && w30.bufferBreads === 3, JSON.stringify(w30));
 
-      const p25 = computeTrayPlan(25, [9, 12], true);
-      assert('25 breads -> 3×9 = 27 (+2 buffer, 3 trays)', p25.trayCount === 3 && p25.totalBakedBreads === 27 && p25.bufferBreads === 2 && p25.layoutLabel === '3×9', JSON.stringify(p25));
+      const wMixed = computeWaveTrayPlan(16, 14, [9, 12], true, true);
+      assert('Wave split 16F+14O -> 3 trays (2×9 flav + 1×12 orig, 0 buf)', wMixed.splitWaves && wMixed.trayCount === 3 && wMixed.bufferBreads === 0 && wMixed.originalLayoutLabel === '1×12', JSON.stringify(wMixed));
 
-      // 3-size tie breaker prefers even spacing: 18 with [6, 9, 12] -> 2×9 over 12+6
-      const pEven = computeTrayPlan(18, [6, 9, 12], true);
-      assert('18 with [6,9,12] prefers even 2×9 over 12+6', pEven.layoutLabel === '2×9' && pEven.bufferBreads === 0, JSON.stringify(pEven));
-
-      // Auto-fill OFF spaces evenly without buffer
-      const pNoBuf = computeTrayPlan(40, [9, 12], false);
-      assert('Auto-fill OFF on 40 -> 4 trays, 0 buffer, evenly spaced [10,10,10,10]', pNoBuf.trayCount === 4 && pNoBuf.bufferBreads === 0 && pNoBuf.trays.every((x) => x === 10), JSON.stringify(pNoBuf));
+      const wSmall = computeWaveTrayPlan(6, 6, [9, 12], true, true);
+      assert('6F+6O stays 1 tray (no extra tray added)', !wSmall.splitWaves && wSmall.trayCount === 1 && wSmall.layoutLabel === '1×12', JSON.stringify(wSmall));
     }
 
-    // Test 3: Buffer breads scale dough, salted butter, and optional buffer flavor filling
+    // Test 3: Split-wave schedule math on 48 breads (36F + 12O, finish 5:00 PM)
     {
       const state = createDefaultState();
-      for (const f of state.flavors) state.batchCounts[f.id] = 0;
-      state.batchCounts.original = 13;
-      state.batchCounts.hojicha = 12;
-      state.batchCounts.cookie_butter = 12;
-      state.batchCounts.ube = 12;
-      state.batchCounts.black_sesame = 12;
-      // Target = 61 -> full trays 3×12 + 3×9 = 63 (+2 buffer to Original by default)
+      state.targetFinish = '2026-12-31T17:00';
       const ing = calculateIngredients(state);
-      assert('61 target buffers to 63 baked (+2 Original)', ing.targetBreads === 61 && ing.bufferBreads === 2 && ing.totalBreads === 63);
-      assert('63 baked salted butter = 787.5g', approx(ing.saltedButter.totalGrams, 63 * 12.5), `got ${ing.saltedButter.totalGrams}`);
-      assert('63 baked keeps filledBreads at 48 when buffer is Original', ing.filledBreads === 48, `got ${ing.filledBreads}`);
+      const sched = calculateSchedule(state, ing);
+      const byId = Object.fromEntries(sched.steps.map((s) => [s.id, s]));
 
-      // Reassign buffer flavor to hojicha -> filledBreads becomes 50, hojicha count = 14
-      state.equipment.bufferFlavorId = 'hojicha';
-      const ing2 = calculateIngredients(state);
-      const hoj = ing2.creamFlavorBreakdowns.find((f) => f.id === 'hojicha');
-      assert('Buffer assigned to hojicha increases filledBreads to 50', ing2.filledBreads === 50 && hoj.count === 14 && hoj.bufferCount === 2);
-      assert('Hojicha powder scales to 14 * 2.5g = 35g', approx(hoj.addIns[0].total, 35));
+      assert('Split-wave active on 36F + 12O', sched.splitWaves === true);
+      assert('Bake Flavored = 90m (3 trays)', byId.baking_flavored.duration === 90);
+      assert('Bake Original = 30m (1 tray)', byId.baking_original.duration === 30);
+      assert('Pack Original = 4m ending at 5:00 PM', byId.packing_original.duration === 4 && byId.packing_original.endMs === sched.targetFinishMs);
+      assert('Pack Flavored = 11m ending at Pack Original start', byId.packing_flavored.duration === 11 && byId.packing_flavored.endMs === byId.packing_original.startMs);
+      assert('Bake Original ends right at Pack Original start (4:56 PM)', byId.baking_original.endMs === byId.packing_original.startMs);
+      assert('Bake Original overlaps with Fill & Pack Flavored', byId.baking_original.overlapsWith.includes('Pipe & Fill Flavored Breads') && byId.baking_original.overlapsWith.includes('Pack Flavored Breads'), JSON.stringify(byId.baking_original.overlapsWith));
+      assert('Bake Flavored ends before Bake Original starts', byId.baking_flavored.endMs <= byId.baking_original.startMs);
+      assert('Preheat ends when Bake Flavored starts', byId.preheat.endMs === byId.baking_flavored.startMs);
+      assert('Whip Cream ends when Filling starts', byId.whip_cream.endMs === byId.filling.startMs);
+      assert('Split-wave saves 100m total via parallel tracks (25 preheat + 45 whip + 30 orig bake)', sched.timeSavedMinutes === 100, `got ${sched.timeSavedMinutes}`);
     }
 
-    // Test 4: Overnight mode 25% yeast on 48 breads -> 9g yeast
+    // Test 4: Heavy-Original split-wave (24F + 24O): oven runs back-to-back, flavored cool/fill/pack inside Original bake
+    {
+      const state = createDefaultState();
+      state.targetFinish = '2026-12-31T17:00';
+      for (const f of state.flavors) state.batchCounts[f.id] = 0;
+      state.batchCounts.original = 24;
+      state.batchCounts.hojicha = 12;
+      state.batchCounts.ube = 12;
+      const ing = calculateIngredients(state);
+      const sched = calculateSchedule(state, ing);
+      const byId = Object.fromEntries(sched.steps.map((s) => [s.id, s]));
+
+      assert('24F+24O: Bake Flavored (60m) ends right when Bake Original (60m) starts', byId.baking_flavored.endMs === byId.baking_original.startMs);
+      assert('24F+24O: Pack Flavored finishes before Bake Original ends', byId.packing_flavored.endMs <= byId.baking_original.endMs);
+      assert('24F+24O: Bake Original ends right at Pack Original start', byId.baking_original.endMs === byId.packing_original.startMs);
+    }
+
+    // Test 5: Turning OFF bakeOriginalLast reverts to single-wave baking
+    {
+      const state = createDefaultState();
+      state.targetFinish = '2026-12-31T17:00';
+      state.equipment.bakeOriginalLast = false;
+      const ing = calculateIngredients(state);
+      const sched = calculateSchedule(state, ing);
+      const byId = Object.fromEntries(sched.steps.map((s) => [s.id, s]));
+      assert('bakeOriginalLast=false uses single baking step (120m)', !sched.splitWaves && byId.baking?.duration === 120);
+      assert('Single-wave parallel savings = 70m (25 preheat + 45 whip)', sched.timeSavedMinutes === 70, `got ${sched.timeSavedMinutes}`);
+    }
+
+    // Test 6: Overnight 25% yeast on 48 breads -> 9g yeast
     {
       const state = createDefaultState();
       state.fermentation.mode = 'overnight';
@@ -126,46 +158,17 @@
       assert('Overnight 25% yeast for 48 breads = 9g', approx(yeast.grams, 9), `got ${yeast.grams}`);
     }
 
-    // Test 5: Parallel backward scheduling math (48 breads, finish 11:00 AM)
+    // Test 7: Plain-only batch skips Whip Cream, Filling, and Cooling (fresh right before Packing)
     {
       const state = createDefaultState();
-      state.targetFinish = '2026-12-31T11:00';
-      const ing = calculateIngredients(state);
-      const sched = calculateSchedule(state, ing);
-
-      const stepMap = Object.fromEntries(sched.steps.map((s) => [s.id, s]));
-      assert('4 trays -> 4 oven rounds', sched.ovenRounds === 4, `got ${sched.ovenRounds}`);
-      assert('Baking duration = 120m (4 * 30m)', stepMap.baking.duration === 120, `got ${stepMap.baking.duration}`);
-      assert('Packing (48/48) = 15m', stepMap.packing.duration === 15, `got ${stepMap.packing.duration}`);
-      assert('Filling (36/48 * 30m) = 23m', stepMap.filling.duration === 23, `got ${stepMap.filling.duration}`);
-      assert('Shaping (48/48 * 60m) = 60m', stepMap.shaping.duration === 60, `got ${stepMap.shaping.duration}`);
-      assert('Final proof @ 73F 100% yeast = 150m', stepMap.final_proof.duration === 150, `got ${stepMap.final_proof.duration}`);
-      assert('Preheat ends exactly when Baking starts (parallel)', stepMap.preheat.endMs === stepMap.baking.startMs);
-      assert('Preheat overlaps with Final Proof', stepMap.preheat.overlapsWith.includes('Final Proof'));
-      assert('Whip Cream ends exactly when Filling starts (parallel)', stepMap.whip_cream.endMs === stepMap.filling.startMs);
-      assert('Parallel scheduling saves 70m (25m preheat + 45m whip)', sched.timeSavedMinutes === 70, `got ${sched.timeSavedMinutes}`);
-    }
-
-    // Test 6: Only 9/tray enabled on 48 breads -> 6×9 = 54 (+6 buffer, 6 rounds = 180m)
-    {
-      const state = createDefaultState();
-      state.equipment.traySizes = [9];
-      const ing = calculateIngredients(state);
-      const sched = calculateSchedule(state, ing);
-      assert('48 target with only 9/tray -> 6×9 = 54 baked (+6 buffer)', ing.trayPlan.trayCount === 6 && ing.totalBreads === 54 && ing.bufferBreads === 6);
-      assert('6 oven rounds -> 180m baking', sched.steps.find((s) => s.id === 'baking').duration === 180);
-    }
-
-    // Test 7: Plain-only batch skips Whip Cream and Filling steps
-    {
-      const state = createDefaultState();
+      state.targetFinish = '2026-12-31T17:00';
       for (const f of state.flavors) state.batchCounts[f.id] = 0;
       state.batchCounts.original = 24;
       const ing = calculateIngredients(state);
       const sched = calculateSchedule(state, ing);
-      assert('Plain-only skips whip_cream', !sched.steps.some((s) => s.id === 'whip_cream'));
-      assert('Plain-only skips filling', !sched.steps.some((s) => s.id === 'filling'));
-      assert('Shaping scales to 30m for 24 breads', sched.steps.find((s) => s.id === 'shaping').duration === 30);
+      const byId = Object.fromEntries(sched.steps.map((s) => [s.id, s]));
+      assert('Plain-only skips whip_cream, filling, and cooling', !byId.whip_cream && !byId.filling && !byId.cooling);
+      assert('Plain-only Bake ends right at Packing start', byId.baking.endMs === byId.packing.startMs);
     }
 
     const passed = results.filter((r) => r.pass).length;

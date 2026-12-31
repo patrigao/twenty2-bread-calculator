@@ -150,6 +150,10 @@ function renderControlsCard(state, ing, schedule) {
             <input type="checkbox" data-action="toggle-auto-fill-trays" ${autoFill ? 'checked' : ''} />
             Buffer to full trays (fewest trays, no partial trays)
           </label>
+          <label class="checkbox-pill" title="Bake flavored trays first so they cool & fill while Original trays bake right before packing for peak freshness">
+            <input type="checkbox" data-action="toggle-bake-original-last" ${equipment.bakeOriginalLast !== false ? 'checked' : ''} />
+            Bake Original last (freshest, while flavored fill &amp; pack)
+          </label>
           <span class="field-help">${escapeHtml(traySummaryText)}</span>
         </div>
       </div>
@@ -288,6 +292,12 @@ function renderScheduleCard(state, ing, schedule) {
 
   const ganttHtml = renderGanttChart(schedule);
 
+  const roundsByStepId = {
+    baking: schedule.bakeRounds,
+    baking_flavored: schedule.flavoredBakeRounds,
+    baking_original: schedule.originalBakeRounds,
+  };
+
   const stepsHtml = schedule.steps
     .map((step) => {
       const done = !!state.ui.checkedSteps[step.id];
@@ -295,10 +305,11 @@ function renderScheduleCard(state, ing, schedule) {
       const startClock = formatClock(step.startMs);
       const endClock = formatClock(step.endMs);
 
+      const stepRounds = roundsByStepId[step.id] || [];
       const bakeRoundsHtml =
-        step.id === 'baking' && schedule.bakeRounds.length > 0
+        stepRounds.length > 0
           ? `<div class="bake-rounds-strip">
-               ${schedule.bakeRounds
+               ${stepRounds
                  .map((rd) => {
                    const detail = rd.trays.length > 1 ? `${rd.trayBreakdown}=${rd.breads}` : `${rd.breads}`;
                    return `<span class="round-chip">${escapeHtml(rd.label)} (${detail}): ${formatClock(rd.startMs)}–${formatClock(rd.endMs)}</span>`;
@@ -359,9 +370,13 @@ function renderScheduleCard(state, ing, schedule) {
           <div class="kpi-sub">${escapeHtml(startDay)}</div>
         </div>
         <div class="kpi-card">
-          <div class="kpi-label">Oven Bake Starts</div>
+          <div class="kpi-label">${schedule.splitWaves ? 'Bake Flavored / Orig' : 'Oven Bake Starts'}</div>
           <div class="kpi-value">${bakeStartLabel}</div>
-          <div class="kpi-sub">${escapeHtml(ing.trayPlan.layoutLabel)} · ${schedule.ovenRounds} ${schedule.ovenRounds === 1 ? 'round' : 'rounds'} · ${state.equipment.bakeTempF}°F</div>
+          <div class="kpi-sub">${
+            schedule.splitWaves && schedule.milestones.originalBakeStartMs
+              ? `Fresh Orig: ${formatClock(schedule.milestones.originalBakeStartMs)} · ${escapeHtml(ing.trayPlan.layoutLabel)}`
+              : `${escapeHtml(ing.trayPlan.layoutLabel)} · ${schedule.ovenRounds} ${schedule.ovenRounds === 1 ? 'round' : 'rounds'} · ${state.equipment.bakeTempF}°F`
+          }</div>
         </div>
         <div class="kpi-card">
           <div class="kpi-label">Target Finish</div>
@@ -395,10 +410,14 @@ const SHORT_BAR_LABELS = {
   morning_warmup: 'Warm',
   preheat: 'Heat',
   baking: 'Bake',
+  baking_flavored: 'Bake Flav',
+  baking_original: 'Bake Orig',
   cooling: 'Cool',
   whip_cream: 'Whip',
   filling: 'Fill',
   packing: 'Pack',
+  packing_flavored: 'Pack',
+  packing_original: 'Pack',
 };
 
 function renderGanttChart(schedule) {
@@ -431,8 +450,16 @@ function renderGanttChart(schedule) {
 
           // Add subtle vertical dividers for individual bake rounds
           let roundDividers = '';
-          if (s.id === 'baking' && schedule.bakeRounds.length > 1) {
-            const n = schedule.bakeRounds.length;
+          const waveRounds =
+            s.id === 'baking'
+              ? schedule.bakeRounds
+              : s.id === 'baking_flavored'
+              ? schedule.flavoredBakeRounds
+              : s.id === 'baking_original'
+              ? schedule.originalBakeRounds
+              : [];
+          if (waveRounds.length > 1) {
+            const n = waveRounds.length;
             roundDividers = Array.from({ length: n - 1 }, (_, idx) => {
               const divLeft = ((idx + 1) / n) * 100;
               return `<span class="gantt-round-divider" style="left:${divLeft}%"></span>`;
@@ -794,11 +821,15 @@ function renderEquipmentConfigCard(state) {
           <span class="field-help">Optimizer minimizes total trays first, then minimizes buffer breads so every tray is full (e.g. 9, 12).</span>
         </div>
         <div class="field-card">
-          <label for="cfg-buffer-flavor">Buffer Bread Flavor &amp; Auto-Fill</label>
+          <label for="cfg-buffer-flavor">Buffer Bread Flavor &amp; Bake Preferences</label>
           <select id="cfg-buffer-flavor" class="select" data-action="set-buffer-flavor">${bufferOptions}</select>
           <label class="checkbox-pill" style="margin-top:4px;">
             <input type="checkbox" data-action="toggle-auto-fill-trays" ${equipment.autoFillTrays !== false ? 'checked' : ''} />
             Automatically buffer to full trays
+          </label>
+          <label class="checkbox-pill">
+            <input type="checkbox" data-action="toggle-bake-original-last" ${equipment.bakeOriginalLast !== false ? 'checked' : ''} />
+            Bake Original last (freshest, while flavored fill &amp; pack)
           </label>
         </div>
         <div class="field-card">

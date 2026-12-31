@@ -329,6 +329,13 @@ root.addEventListener('change', (e) => {
     return;
   }
 
+  if (action === 'toggle-bake-original-last') {
+    store.update((s) => {
+      s.equipment.bakeOriginalLast = el.checked;
+    });
+    return;
+  }
+
   if (action === 'set-buffer-flavor') {
     store.update((s) => {
       s.equipment.bufferFlavorId = el.value;
