@@ -1,9 +1,19 @@
-// Reactive state store with hybrid disk persistence (/api/state when hosted by server.ps1)
-// and automatic localStorage fallback (e.g. when hosted statically on GitHub Pages).
+// Reactive state store with hybrid disk persistence (/api/state + /api/days/YYYY-MM-DD)
+// and automatic localStorage fallback (for GitHub Pages / static hosting).
+// Supports per-day separate saves and historical day viewing with frozen recipe snapshots.
 
-import { createBox, createDefaultState, packCountsIntoBoxes, SCHEMA_VERSION } from '../data/defaults.js';
+import {
+  createBox,
+  createDayRecord,
+  createDefaultState,
+  createRecipeSnapshot,
+  getDateKeyFromDateTimeLocal,
+  packCountsIntoBoxes,
+  SCHEMA_VERSION,
+} from '../data/defaults.js';
 
 const STORAGE_KEY = 'twenty2_bread_planner_v1';
+const DAYS_STORAGE_KEY = 'twenty2_bread_days_v1';
 
 function migrateState(parsed) {
   const fallback = createDefaultState();
@@ -55,11 +65,42 @@ function migrateState(parsed) {
     mergedBoxes = fallback.boxes;
   }
 
+  // v6 migration: bakeDate + enabledFlavorIds (include any flavors used in boxes or custom-added!)
+  const bakeDate =
+    typeof parsed.bakeDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(parsed.bakeDate)
+      ? parsed.bakeDate
+      : getDateKeyFromDateTimeLocal(targetFinish);
+
+  let enabledFlavorIds;
+  if (Array.isArray(parsed.enabledFlavorIds)) {
+    const validSet = new Set(mergedFlavors.map((f) => f.id));
+    enabledFlavorIds = parsed.enabledFlavorIds.filter((id) => validSet.has(id));
+  } else {
+    // Default enabled menu: all configured (non-placeholder) flavors + any flavor currently used in boxes
+    const usedIds = new Set();
+    for (const b of mergedBoxes) {
+      for (const [fid, qty] of Object.entries(b.items || {})) {
+        if ((Number(qty) || 0) > 0) usedIds.add(fid);
+      }
+    }
+    enabledFlavorIds = mergedFlavors
+      .filter((f) => {
+        if (usedIds.has(f.id) || !f.needsFilling) return true;
+        const nonOpt = (f.ingredients || []).filter((i) => !i.optional);
+        return nonOpt.some((i) => (Number(i.gramsPerBread) || 0) > 0);
+      })
+      .map((f) => f.id);
+  }
+
   return {
     ...fallback,
     ...parsed,
     schemaVersion: SCHEMA_VERSION,
+    bakeDate,
+    dayLabel: typeof parsed.dayLabel === 'string' ? parsed.dayLabel : '',
+    dayLocked: Boolean(parsed.dayLocked),
     targetFinish,
+    enabledFlavorIds,
     boxes: mergedBoxes,
     doughRecipe: {
       ...fallback.doughRecipe,
@@ -86,13 +127,61 @@ function loadLocalStorageState() {
   }
 }
 
+function loadLocalDaysMap() {
+  try {
+    const raw = localStorage.getItem(DAYS_STORAGE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+function saveLocalDaysMap(map) {
+  try {
+    localStorage.setItem(DAYS_STORAGE_KEY, JSON.stringify(map));
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+function summarizeDayRecord(day) {
+  return {
+    date: day.date,
+    label: day.label || '',
+    savedAt: day.savedAt || new Date().toISOString(),
+    boxCount: Array.isArray(day.boxes) ? day.boxes.length : 0,
+    totalBreads:
+      typeof day.summaryTotalBreads === 'number'
+        ? day.summaryTotalBreads
+        : (day.boxes || []).reduce(
+            (sum, b) =>
+              sum + Object.values(b.items || {}).reduce((s, q) => s + Math.max(0, Number(q) || 0), 0),
+            0
+          ),
+    locked: Boolean(day.locked),
+  };
+}
+
+function buildDayListFromMap(map) {
+  return Object.values(map)
+    .filter((d) => d && d.date)
+    .map(summarizeDayRecord)
+    .sort((a, b) => b.date.localeCompare(a.date));
+}
+
 export function createStore() {
   let state = loadLocalStorageState();
+  let localDaysMap = loadLocalDaysMap();
+  let daysList = buildDayListFromMap(localDaysMap);
+  let viewingDay = null; // null = active day; otherwise full historical DayRecord
+
   const listeners = new Set();
   const statusListeners = new Set();
 
   let storageStatus = {
-    mode: 'local',       // 'local' | 'disk'
+    mode: 'local', // 'local' | 'disk'
     saving: false,
     error: null,
     updatedAt: null,
@@ -102,6 +191,7 @@ export function createStore() {
   let saveTimer = null;
   let pendingWrite = false;
   let inflightWrite = false;
+  let shouldAlsoSaveActiveDay = false;
 
   function notify() {
     for (const fn of listeners) fn(state);
@@ -120,7 +210,65 @@ export function createStore() {
     try {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
     } catch {
-      // Ignore storage quota errors in private browsing
+      // Ignore storage quota errors
+    }
+  }
+
+  function buildActiveDayRecord(forceLock = null) {
+    const existing = localDaysMap[state.bakeDate];
+    const locked = forceLock !== null ? Boolean(forceLock) : Boolean(state.dayLocked);
+    // Keep existing recipeSnapshot if the day is locked; otherwise capture live master recipes
+    const snapshot =
+      locked && existing?.recipeSnapshot ? existing.recipeSnapshot : createRecipeSnapshot(state);
+
+    return createDayRecord({
+      date: state.bakeDate,
+      label: state.dayLabel,
+      targetFinish: state.targetFinish,
+      fermentation: state.fermentation,
+      enabledFlavorIds: state.enabledFlavorIds,
+      boxes: state.boxes,
+      checkedIngredients: state.ui.checkedIngredients,
+      checkedSteps: state.ui.checkedSteps,
+      locked,
+      recipeSnapshot: snapshot,
+    });
+  }
+
+  function upsertDayInLocalCache(dayRecord) {
+    localDaysMap[dayRecord.date] = dayRecord;
+    saveLocalDaysMap(localDaysMap);
+    // Merge into daysList
+    const idx = daysList.findIndex((d) => d.date === dayRecord.date);
+    const summary = summarizeDayRecord(dayRecord);
+    if (idx >= 0) daysList[idx] = summary;
+    else daysList.push(summary);
+    daysList.sort((a, b) => b.date.localeCompare(a.date));
+  }
+
+  async function saveDayToDisk(dayRecord) {
+    upsertDayInLocalCache(dayRecord);
+    if (storageStatus.mode !== 'disk') return;
+    const res = await fetch(`./api/days/${encodeURIComponent(dayRecord.date)}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(dayRecord, null, 2),
+    });
+    if (!res.ok) throw new Error(`Day save HTTP ${res.status}`);
+  }
+
+  async function refreshDaysListFromDisk() {
+    if (storageStatus.mode !== 'disk') return;
+    try {
+      const res = await fetch('./api/days', { cache: 'no-store' });
+      if (!res.ok) return;
+      const data = await res.json();
+      if (Array.isArray(data?.days)) {
+        daysList = data.days.sort((a, b) => b.date.localeCompare(a.date));
+        notify();
+      }
+    } catch {
+      // Ignore transient network errors
     }
   }
 
@@ -131,6 +279,8 @@ export function createStore() {
       return;
     }
     inflightWrite = true;
+    const saveDayToo = shouldAlsoSaveActiveDay;
+    shouldAlsoSaveActiveDay = false;
     setStatus({ saving: true, error: null });
     try {
       const res = await fetch('./api/state', {
@@ -140,8 +290,14 @@ export function createStore() {
       });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const data = await res.json();
+
+      if (saveDayToo && !state.dayLocked) {
+        const dayRec = buildActiveDayRecord(false);
+        await saveDayToDisk(dayRec);
+      }
+
       setStatus({ saving: false, error: null, updatedAt: data.updatedAt || new Date().toISOString() });
-    } catch (err) {
+    } catch {
       setStatus({ saving: false, error: 'Disk save failed — saved in browser' });
     } finally {
       inflightWrite = false;
@@ -152,7 +308,11 @@ export function createStore() {
     }
   }
 
-  function scheduleDiskSave() {
+  function scheduleDiskSave(includeActiveDay = true) {
+    if (includeActiveDay && !state.dayLocked) {
+      upsertDayInLocalCache(buildActiveDayRecord(false));
+      shouldAlsoSaveActiveDay = true;
+    }
     if (storageStatus.mode !== 'disk') return;
     clearTimeout(saveTimer);
     saveTimer = setTimeout(() => {
@@ -180,18 +340,27 @@ export function createStore() {
       });
 
       if (payload?.exists && payload.state) {
-        // Disk is source of truth across all devices on the Wi-Fi network
         state = migrateState(payload.state);
         persistLocal();
         setStatus({ updatedAt: payload.updatedAt || null });
         notify();
       } else {
-        // First time running with disk persistence: seed data/state.json from current browser state
-        // so any custom flavors already added in this browser are preserved directly on disk!
+        shouldAlsoSaveActiveDay = true;
         await flushDiskSave();
       }
+
+      // Ensure active bake day exists in data/days/ and load full history list
+      await refreshDaysListFromDisk();
+      if (!daysList.some((d) => d.date === state.bakeDate)) {
+        await saveDayToDisk(buildActiveDayRecord(state.dayLocked));
+        await refreshDaysListFromDisk();
+      }
     } catch {
-      // No local disk server (e.g. GitHub Pages): stay seamlessly in localStorage mode
+      // Static hosting (GitHub Pages): ensure current day is indexed in localStorage
+      if (!localDaysMap[state.bakeDate]) {
+        upsertDayInLocalCache(buildActiveDayRecord(state.dayLocked));
+        notify();
+      }
     }
   }
 
@@ -202,21 +371,26 @@ export function createStore() {
       if (!res.ok) return;
       const payload = await res.json();
       if (payload?.exists && payload.state && payload.updatedAt !== storageStatus.updatedAt) {
-        // Preserve which tab this device is currently viewing
         const currentTab = state.ui?.activeTab || 'planner';
+        const collapsed = state.ui?.boxesCollapsed;
         state = migrateState(payload.state);
         state.ui.activeTab = currentTab;
+        if (typeof collapsed === 'boolean') state.ui.boxesCollapsed = collapsed;
         persistLocal();
         setStatus({ updatedAt: payload.updatedAt, error: null });
         notify();
       }
+      await refreshDaysListFromDisk();
     } catch {
-      // Ignore transient network hiccups
+      // Ignore transient hiccups
     }
   }
 
-  // Probe local disk server automatically on startup & refresh when returning to the tab
   if (typeof window !== 'undefined' && typeof fetch === 'function') {
+    // Ensure active day exists in local history immediately
+    if (!localDaysMap[state.bakeDate]) {
+      upsertDayInLocalCache(buildActiveDayRecord(state.dayLocked));
+    }
     initDiskSync();
     window.addEventListener('focus', () => pullFromDisk());
     document.addEventListener('visibilitychange', () => {
@@ -227,6 +401,42 @@ export function createStore() {
   return {
     getState() {
       return state;
+    },
+    getDaysList() {
+      return [...daysList];
+    },
+    getViewingDay() {
+      return viewingDay ? structuredClone(viewingDay) : null;
+    },
+    /**
+     * Returns the state object to feed into calculateIngredients / calculateSchedule:
+     * when viewing a historical day, overlays that day's boxes, flavor menu, fermentation,
+     * and frozen recipeSnapshot onto the view state!
+     */
+    getEffectiveViewState() {
+      if (!viewingDay) return state;
+      const snap = viewingDay.recipeSnapshot || {};
+      return {
+        ...state,
+        bakeDate: viewingDay.date,
+        dayLabel: viewingDay.label || '',
+        dayLocked: true,
+        targetFinish: viewingDay.targetFinish || `${viewingDay.date}T17:00`,
+        fermentation: snap ? viewingDay.fermentation || state.fermentation : state.fermentation,
+        enabledFlavorIds: Array.isArray(viewingDay.enabledFlavorIds)
+          ? viewingDay.enabledFlavorIds
+          : state.enabledFlavorIds,
+        boxes: Array.isArray(viewingDay.boxes) ? viewingDay.boxes : [],
+        doughRecipe: snap.doughRecipe || state.doughRecipe,
+        flavors: Array.isArray(snap.flavors) && snap.flavors.length > 0 ? snap.flavors : state.flavors,
+        equipment: snap.equipment || state.equipment,
+        steps: Array.isArray(snap.steps) && snap.steps.length > 0 ? snap.steps : state.steps,
+        ui: {
+          ...state.ui,
+          checkedIngredients: viewingDay.checkedIngredients || {},
+          checkedSteps: viewingDay.checkedSteps || {},
+        },
+      };
     },
     getStorageStatus() {
       return { ...storageStatus };
@@ -240,32 +450,189 @@ export function createStore() {
       fn({ ...storageStatus });
       return () => statusListeners.delete(fn);
     },
-    update(mutator) {
+    update(mutator, { affectsDay = true } = {}) {
       const next = structuredClone(state);
       mutator(next);
       state = next;
       persistLocal();
       notify();
-      scheduleDiskSave();
+      scheduleDiskSave(affectsDay);
+    },
+    async saveDaySnapshot({ lock = false } = {}) {
+      const next = structuredClone(state);
+      next.dayLocked = Boolean(lock);
+      state = next;
+      persistLocal();
+      const rec = buildActiveDayRecord(lock);
+      await saveDayToDisk(rec);
+      if (storageStatus.mode === 'disk') {
+        await flushDiskSave();
+        await refreshDaysListFromDisk();
+      }
+      notify();
+      return rec;
+    },
+    async openDay(dateKey) {
+      if (!dateKey || dateKey === state.bakeDate) {
+        viewingDay = null;
+        notify();
+        return;
+      }
+      let record = null;
+      if (storageStatus.mode === 'disk') {
+        try {
+          const res = await fetch(`./api/days/${encodeURIComponent(dateKey)}`, { cache: 'no-store' });
+          if (res.ok) {
+            const payload = await res.json();
+            if (payload?.exists && payload.day) {
+              record = payload.day;
+              upsertDayInLocalCache(record);
+            }
+          }
+        } catch {
+          // Fall back to local cache
+        }
+      }
+      if (!record && localDaysMap[dateKey]) {
+        record = structuredClone(localDaysMap[dateKey]);
+      }
+      if (!record) throw new Error(`Could not load bake day ${dateKey}.`);
+      viewingDay = record;
+      state.ui.showRecipeRef = false;
+      notify();
+    },
+    returnToActiveDay() {
+      viewingDay = null;
+      notify();
+    },
+    async startNewDay(newDate, { label = '', cloneFrom = null } = {}) {
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(newDate)) {
+        throw new Error('Please choose a valid YYYY-MM-DD date.');
+      }
+      // 1. Archive/save current active day first with its current recipeSnapshot
+      const prevRec = buildActiveDayRecord(state.dayLocked);
+      await saveDayToDisk(prevRec);
+
+      // 2. Check if target date already exists in saved days (unless explicitly cloning)
+      const defaultFinish = `${newDate}T17:00`;
+      const next = structuredClone(state);
+      next.bakeDate = newDate;
+      next.dayLabel = label;
+      next.dayLocked = false;
+      next.targetFinish = defaultFinish;
+      next.ui.checkedIngredients = {};
+      next.ui.checkedSteps = {};
+
+      if (cloneFrom) {
+        // Clone boxes & menu from a historical day onto newDate using CURRENT master recipes!
+        const masterFlavorIds = new Set(next.flavors.map((f) => f.id));
+        next.enabledFlavorIds = (cloneFrom.enabledFlavorIds || []).filter((id) => masterFlavorIds.has(id));
+        if (next.enabledFlavorIds.length === 0) {
+          next.enabledFlavorIds = next.flavors.map((f) => f.id);
+        }
+        next.boxes = (cloneFrom.boxes || []).map((b, idx) => {
+          const [, timePart = '17:00'] = (b.pickupTime || '').split('T');
+          return createBox({
+            id: `box_${Date.now()}_${idx}`,
+            name: b.name || `Box ${idx + 1}`,
+            size: b.size,
+            pickupTime: `${newDate}T${timePart}`,
+            items: { ...(b.items || {}) },
+          });
+        });
+      } else {
+        // Start fresh empty day keeping the day's flavor menu
+        next.boxes = [];
+      }
+
+      viewingDay = null;
+      state = next;
+      persistLocal();
+      const newRec = buildActiveDayRecord(false);
+      await saveDayToDisk(newRec);
+      if (storageStatus.mode === 'disk') {
+        await flushDiskSave();
+        await refreshDaysListFromDisk();
+      }
+      notify();
+    },
+    async activateHistoricalDayForEditing() {
+      if (!viewingDay) return;
+      // Archive current active day first
+      await saveDayToDisk(buildActiveDayRecord(state.dayLocked));
+
+      const target = structuredClone(viewingDay);
+      const next = structuredClone(state);
+      next.bakeDate = target.date;
+      next.dayLabel = target.label || '';
+      next.dayLocked = false;
+      next.targetFinish = target.targetFinish || `${target.date}T17:00`;
+      next.fermentation = target.fermentation || next.fermentation;
+      next.enabledFlavorIds = Array.isArray(target.enabledFlavorIds)
+        ? target.enabledFlavorIds
+        : next.enabledFlavorIds;
+      next.boxes = Array.isArray(target.boxes) ? target.boxes : [];
+      next.ui.checkedIngredients = target.checkedIngredients || {};
+      next.ui.checkedSteps = target.checkedSteps || {};
+
+      viewingDay = null;
+      state = next;
+      persistLocal();
+      await saveDayToDisk(buildActiveDayRecord(false));
+      if (storageStatus.mode === 'disk') {
+        await flushDiskSave();
+        await refreshDaysListFromDisk();
+      }
+      notify();
+    },
+    async deleteSavedDay(dateKey) {
+      if (dateKey === state.bakeDate && !viewingDay) {
+        throw new Error('Switch to another day before deleting the active day.');
+      }
+      delete localDaysMap[dateKey];
+      saveLocalDaysMap(localDaysMap);
+      daysList = daysList.filter((d) => d.date !== dateKey);
+      if (viewingDay && viewingDay.date === dateKey) {
+        viewingDay = null;
+      }
+      if (storageStatus.mode === 'disk') {
+        await fetch(`./api/days/${encodeURIComponent(dateKey)}`, { method: 'DELETE' });
+        await refreshDaysListFromDisk();
+      }
+      notify();
     },
     resetAll() {
+      viewingDay = null;
       state = createDefaultState();
       persistLocal();
       notify();
-      scheduleDiskSave();
+      scheduleDiskSave(true);
     },
     exportJSON() {
-      return JSON.stringify(state, null, 2);
+      return JSON.stringify(
+        {
+          ...state,
+          savedDays: localDaysMap,
+        },
+        null,
+        2
+      );
     },
     importJSON(jsonText) {
       const parsed = JSON.parse(jsonText);
       if (!parsed || typeof parsed !== 'object' || !parsed.doughRecipe || !Array.isArray(parsed.flavors)) {
         throw new Error('Invalid twenty2 Bake Planner configuration file.');
       }
+      if (parsed.savedDays && typeof parsed.savedDays === 'object') {
+        localDaysMap = { ...localDaysMap, ...parsed.savedDays };
+        saveLocalDaysMap(localDaysMap);
+        daysList = buildDayListFromMap(localDaysMap);
+      }
+      viewingDay = null;
       state = migrateState(parsed);
       persistLocal();
       notify();
-      scheduleDiskSave();
+      scheduleDiskSave(true);
     },
     pullFromDisk,
   };

@@ -1,7 +1,7 @@
 // Default recipes, flavor variations, equipment, and timing rules
 // Derived from the twenty2 spreadsheet (70g salt bread recipe) + baker specifications.
 
-export const SCHEMA_VERSION = 5;
+export const SCHEMA_VERSION = 6;
 
 export const DEFAULT_DOUGH_RECIPE = {
   name: '70g Salt Bread Dough',
@@ -416,11 +416,70 @@ export function createDefaultBoxes(pickupTime = getDefaultFinishDateTimeLocal())
   ];
 }
 
-export function createDefaultState() {
-  const defaultFinish = getDefaultFinishDateTimeLocal();
+export function getDateKeyFromDateTimeLocal(str) {
+  if (typeof str === 'string' && /^\d{4}-\d{2}-\d{2}/.test(str)) {
+    return str.slice(0, 10);
+  }
+  return getDefaultFinishDateTimeLocal().slice(0, 10);
+}
+
+export function createRecipeSnapshot(state) {
+  return {
+    capturedAt: new Date().toISOString(),
+    doughRecipe: structuredClone(state.doughRecipe),
+    flavors: structuredClone(state.flavors),
+    equipment: structuredClone(state.equipment),
+    steps: structuredClone(state.steps),
+  };
+}
+
+export function createDayRecord({
+  date,
+  label = '',
+  targetFinish,
+  fermentation,
+  enabledFlavorIds,
+  boxes,
+  checkedIngredients = {},
+  checkedSteps = {},
+  locked = false,
+  recipeSnapshot,
+} = {}) {
+  const safeDate = date || getDateKeyFromDateTimeLocal(targetFinish);
+  const safeFinish = targetFinish || `${safeDate}T17:00`;
+  const summaryTotalBreads = (Array.isArray(boxes) ? boxes : []).reduce((sum, b) => {
+    const items = b.items || {};
+    return sum + Object.values(items).reduce((s, q) => s + Math.max(0, Math.floor(Number(q) || 0)), 0);
+  }, 0);
+
   return {
     schemaVersion: SCHEMA_VERSION,
+    date: safeDate,
+    label,
+    savedAt: new Date().toISOString(),
+    locked: Boolean(locked),
+    targetFinish: safeFinish,
+    fermentation: structuredClone(fermentation || DEFAULT_FERMENTATION),
+    enabledFlavorIds: Array.isArray(enabledFlavorIds) ? [...enabledFlavorIds] : [],
+    boxes: structuredClone(boxes || []),
+    checkedIngredients: { ...checkedIngredients },
+    checkedSteps: { ...checkedSteps },
+    summaryTotalBreads,
+    recipeSnapshot: structuredClone(recipeSnapshot),
+  };
+}
+
+export function createDefaultState() {
+  const defaultFinish = getDefaultFinishDateTimeLocal();
+  const defaultDate = getDateKeyFromDateTimeLocal(defaultFinish);
+  const defaultEnabledFlavors = ['original', 'hojicha', 'cookie_butter', 'ube', 'black_sesame', 'milk_cream'];
+  return {
+    schemaVersion: SCHEMA_VERSION,
+    bakeDate: defaultDate,
+    dayLabel: '',
+    dayLocked: false,
     targetFinish: defaultFinish, // default pickup time for new boxes (5:00 PM)
+    enabledFlavorIds: [...defaultEnabledFlavors],
     boxes: createDefaultBoxes(defaultFinish),
     doughRecipe: structuredClone(DEFAULT_DOUGH_RECIPE),
     flavors: structuredClone(DEFAULT_FLAVORS),
@@ -430,6 +489,8 @@ export function createDefaultState() {
     ui: {
       rounding: '0.1', // 'exact' | '0.1' | '1'
       showBakersPercent: false,
+      boxesCollapsed: false,
+      showRecipeRef: false,
       checkedIngredients: {},
       checkedSteps: {},
       activeTab: 'planner', // 'planner' | 'config'

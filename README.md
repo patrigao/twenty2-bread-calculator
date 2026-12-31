@@ -10,9 +10,13 @@ An interactive web app for calculating scaled salt bread ingredient weights and 
   - **Cream Flavors** (*per bread*, combined into a single whipped cream base bowl + per-flavor fold-in weights): **Hojicha**, **Cookie Butter**, **Ube**, **Black Sesame**, **Milk Cream**
   - **Specialty / Savory Flavors** (editable per-bread amounts): **Corn**, **Egg Sando**, **EBTB**
   - Add custom flavors or edit any ingredient anytime.
-- **Per-Box Order Planner (4-Pack & 6-Pack) & Multiple Pickup Times**:
-  - Track each customer **box of 4 or 6 breads** with a custom name, pickup time (defaults to **5:00 PM**, overridable per box), and exact mix of individual breads.
-  - Automatically groups boxes by pickup time into multi-pickup waves with **zero oven collisions**, shared dough prep, shared cream whipping, and a copyable **Box Packing List**.
+- **Per-Day History & Immutable Recipe Snapshots**:
+  - Each bake day saves separately to **`data/days/YYYY-MM-DD.json`** on disk (and `localStorage` fallback), capturing a complete **recipe & timing snapshot** alongside that day's flavor menu and order boxes.
+  - Switch to any historical day to view its exact schedule, ingredients, and **Day's Recipe Reference** (highlighting any ingredients or timings that changed in your master recipes since that bake), or clone a past day to a new date.
+- **Day's Flavor Menu & Foldable Order Boxes (4-Pack & 6-Pack)**:
+  - Pick the day's flavor menu above the order boxes so unselected flavors stay hidden inside box cards.
+  - Fold/expand the **Order Boxes** section anytime while keeping total counts, trays, and flavor totals visible.
+  - Track each customer **box of 4 or 6 breads** with a custom name, pickup time (defaults to **5:00 PM**, overridable per box), and exact mix of individual breads, automatically grouped into multi-pickup waves with **zero oven collisions**.
 - **Parallel Backward-Scheduling Timeline & Gantt Chart**:
   - Works backward from your pickup time(s) (default **5:00 PM**) to show exact **Start Mixing** and **Oven Bake** times (including day-before labels for overnight bakes).
   - **Fresh-Original Split-Wave Baking**: Delays **Original** breads to bake last (overlapping with filling & packing flavored breads, finishing right before final packing) **only for full pure-Original trays**. Any Original breads that share a tray with flavored breads bake early enough for the flavored breads to cool (`1h` default).

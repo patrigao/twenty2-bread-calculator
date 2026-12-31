@@ -18,6 +18,10 @@ const storagePillEl = document.getElementById('storage-pill');
 const uiLocal = {
   viewPerMixerBatch: false,
   highlightFlavorId: null,
+  showNewDayForm: false,
+  newDayDate: '',
+  newDayLabel: '',
+  cloneSourceDate: null,
 };
 
 let toastTimer = null;
@@ -29,20 +33,26 @@ function showToast(msg) {
 }
 
 function render() {
-  const state = store.getState();
-  const ing = calculateIngredients(state);
-  const schedule = calculateSchedule(state, ing);
+  const masterState = store.getState();
+  const viewingDay = store.getViewingDay();
+  const effectiveState = store.getEffectiveViewState();
+  const ing = calculateIngredients(effectiveState);
+  const schedule = calculateSchedule(effectiveState, ing);
 
-  const activeTab = state.ui.activeTab || 'planner';
+  const activeTab = masterState.ui.activeTab || 'planner';
   tabPlannerBtn.classList.toggle('is-active', activeTab === 'planner');
   tabPlannerBtn.setAttribute('aria-selected', String(activeTab === 'planner'));
   tabConfigBtn.classList.toggle('is-active', activeTab === 'config');
   tabConfigBtn.setAttribute('aria-selected', String(activeTab === 'config'));
 
   if (activeTab === 'config') {
-    root.innerHTML = renderConfigView(state, uiLocal.highlightFlavorId);
+    root.innerHTML = renderConfigView(masterState, uiLocal.highlightFlavorId);
   } else {
-    root.innerHTML = renderPlannerView(state, ing, schedule, uiLocal);
+    root.innerHTML = renderPlannerView(effectiveState, ing, schedule, uiLocal, {
+      daysList: store.getDaysList(),
+      viewingDay,
+      masterState,
+    });
   }
 }
 
@@ -91,9 +101,9 @@ for (const btn of [tabPlannerBtn, tabConfigBtn]) {
   });
 }
 
-// Copy & Print Bake Sheet
+// Copy & Print Bake Sheet (uses effectiveState so historical days copy their exact snapshot!)
 copyBtn.addEventListener('click', async () => {
-  const state = store.getState();
+  const state = store.getEffectiveViewState();
   const ing = calculateIngredients(state);
   if (ing.totalBreads <= 0) {
     showToast('Add at least 1 bread to copy a bake sheet.');
@@ -143,6 +153,142 @@ root.addEventListener('click', (e) => {
   const el = e.target.closest('[data-action]');
   if (!el) return;
   const action = el.dataset.action;
+
+  // --- Bake Day & History actions ---
+  if (action === 'save-day-snapshot') {
+    store
+      .saveDaySnapshot({ lock: false })
+      .then((rec) => showToast(`Saved ${rec.date} snapshot to disk`))
+      .catch(() => showToast('Could not save day snapshot'));
+    return;
+  }
+
+  if (action === 'return-active-day') {
+    uiLocal.showNewDayForm = false;
+    uiLocal.cloneSourceDate = null;
+    store.returnToActiveDay();
+    return;
+  }
+
+  if (action === 'open-new-day-form') {
+    uiLocal.showNewDayForm = true;
+    uiLocal.cloneSourceDate = null;
+    const nextDt = new Date();
+    nextDt.setDate(nextDt.getDate() + 1);
+    const pad = (n) => String(n).padStart(2, '0');
+    uiLocal.newDayDate = `${nextDt.getFullYear()}-${pad(nextDt.getMonth() + 1)}-${pad(nextDt.getDate())}`;
+    uiLocal.newDayLabel = '';
+    render();
+    return;
+  }
+
+  if (action === 'clone-historical-day') {
+    uiLocal.showNewDayForm = true;
+    uiLocal.cloneSourceDate = el.dataset.date;
+    const nextDt = new Date();
+    nextDt.setDate(nextDt.getDate() + 1);
+    const pad = (n) => String(n).padStart(2, '0');
+    uiLocal.newDayDate = `${nextDt.getFullYear()}-${pad(nextDt.getMonth() + 1)}-${pad(nextDt.getDate())}`;
+    const vDay = store.getViewingDay();
+    uiLocal.newDayLabel = vDay?.label ? `${vDay.label} (copy)` : '';
+    render();
+    return;
+  }
+
+  if (action === 'cancel-new-day') {
+    uiLocal.showNewDayForm = false;
+    uiLocal.cloneSourceDate = null;
+    render();
+    return;
+  }
+
+  if (action === 'confirm-new-day') {
+    const dateInput = document.getElementById('new-day-date');
+    const labelInput = document.getElementById('new-day-label');
+    const newDate = dateInput?.value || '';
+    const label = (labelInput?.value || '').trim();
+    const cloneFrom = uiLocal.cloneSourceDate ? store.getViewingDay() : null;
+    uiLocal.showNewDayForm = false;
+    uiLocal.cloneSourceDate = null;
+    store
+      .startNewDay(newDate, { label, cloneFrom })
+      .then(() => showToast(cloneFrom ? `Cloned to ${newDate}` : `Started bake day ${newDate}`))
+      .catch((err) => showToast(err.message || 'Could not start new day'));
+    return;
+  }
+
+  if (action === 'toggle-recipe-ref') {
+    store.update(
+      (s) => {
+        s.ui.showRecipeRef = !s.ui.showRecipeRef;
+      },
+      { affectsDay: false }
+    );
+    return;
+  }
+
+  if (action === 'activate-historical-day') {
+    store
+      .activateHistoricalDayForEditing()
+      .then(() => showToast('Re-opened bake day for editing'))
+      .catch((err) => showToast(err.message || 'Could not re-open day'));
+    return;
+  }
+
+  if (action === 'delete-historical-day') {
+    const dKey = el.dataset.date;
+    if (window.confirm(`Delete saved bake day ${dKey}? This cannot be undone.`)) {
+      store
+        .deleteSavedDay(dKey)
+        .then(() => showToast(`Deleted bake day ${dKey}`))
+        .catch((err) => showToast(err.message || 'Could not delete day'));
+    }
+    return;
+  }
+
+  // --- Day's Flavor Menu & Foldable Order Boxes ---
+  if (action === 'toggle-day-flavor') {
+    const fid = el.dataset.flavorId;
+    store.update((s) => {
+      const list = Array.isArray(s.enabledFlavorIds) ? [...s.enabledFlavorIds] : s.flavors.map((f) => f.id);
+      if (list.includes(fid)) {
+        s.enabledFlavorIds = list.filter((id) => id !== fid);
+      } else {
+        s.enabledFlavorIds = [...list, fid];
+      }
+    });
+    return;
+  }
+
+  if (action === 'menu-select-all') {
+    store.update((s) => {
+      s.enabledFlavorIds = s.flavors.map((f) => f.id);
+    });
+    return;
+  }
+
+  if (action === 'menu-select-configured') {
+    store.update((s) => {
+      s.enabledFlavorIds = s.flavors
+        .filter((f) => {
+          if (!f.needsFilling) return true;
+          const nonOpt = (f.ingredients || []).filter((i) => !i.optional);
+          return nonOpt.some((i) => (Number(i.gramsPerBread) || 0) > 0);
+        })
+        .map((f) => f.id);
+    });
+    return;
+  }
+
+  if (action === 'toggle-boxes-collapse') {
+    store.update(
+      (s) => {
+        s.ui.boxesCollapsed = !s.ui.boxesCollapsed;
+      },
+      { affectsDay: false }
+    );
+    return;
+  }
 
   if (action === 'set-ferment-mode') {
     const mode = el.dataset.mode;
@@ -340,6 +486,9 @@ root.addEventListener('click', (e) => {
           { id: `fl_${Date.now() + 2}`, name: 'Flavoring', gramsPerBread: 5, unit: 'g', isCreamBase: false },
         ],
       });
+      if (Array.isArray(s.enabledFlavorIds) && !s.enabledFlavorIds.includes(newId)) {
+        s.enabledFlavorIds.push(newId);
+      }
     });
     showToast('Added new flavor');
     return;
@@ -410,6 +559,23 @@ root.addEventListener('change', (e) => {
   const el = e.target.closest('[data-action]');
   if (!el) return;
   const action = el.dataset.action;
+
+  if (action === 'select-bake-day') {
+    const dKey = el.value;
+    uiLocal.showNewDayForm = false;
+    uiLocal.cloneSourceDate = null;
+    store
+      .openDay(dKey)
+      .catch((err) => showToast(err.message || 'Could not load bake day'));
+    return;
+  }
+
+  if (action === 'set-day-label') {
+    store.update((s) => {
+      s.dayLabel = el.value.trim();
+    });
+    return;
+  }
 
   if (action === 'set-finish') {
     store.update((s) => {

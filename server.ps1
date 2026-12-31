@@ -16,10 +16,14 @@ if ([string]::IsNullOrWhiteSpace($Root)) {
 }
 $RootFull = [System.IO.Path]::GetFullPath($Root)
 $DataDir  = Join-Path $RootFull 'data'
+$DaysDir  = Join-Path $DataDir 'days'
 $StateFile = Join-Path $DataDir 'state.json'
 
 if (-not (Test-Path $DataDir)) {
   New-Item -ItemType Directory -Force -Path $DataDir | Out-Null
+}
+if (-not (Test-Path $DaysDir)) {
+  New-Item -ItemType Directory -Force -Path $DaysDir | Out-Null
 }
 
 $MimeTypes = @{
@@ -243,6 +247,78 @@ try {
         $mtime = (Get-Item $StateFile).LastWriteTimeUtc.ToString('o')
         Send-Json -Stream $stream -StatusCode 200 -StatusText 'OK' -JsonText "{`"ok`":true,`"updatedAt`":`"$mtime`",`"file`":`"data/state.json`"}"
         continue
+      }
+
+      # --- API: List saved bake days ---
+      if ($path -eq '/api/days' -and $method -eq 'GET') {
+        if (-not (Test-Path $DaysDir)) {
+          New-Item -ItemType Directory -Force -Path $DaysDir | Out-Null
+        }
+        $dayEntries = @()
+        $files = Get-ChildItem -Path $DaysDir -Filter '*.json' -File -ErrorAction SilentlyContinue | Sort-Object Name -Descending
+        foreach ($f in $files) {
+          try {
+            $rawDay = [System.IO.File]::ReadAllText($f.FullName, $Utf8NoBom)
+            $obj = $rawDay | ConvertFrom-Json
+            $dateKey = if ($obj.date) { [string]$obj.date } else { [System.IO.Path]::GetFileNameWithoutExtension($f.Name) }
+            $labelStr = if ($obj.label) { [string]$obj.label } else { '' }
+            $savedStr = if ($obj.savedAt) { [string]$obj.savedAt } else { $f.LastWriteTimeUtc.ToString('o') }
+            $boxCount = if ($obj.boxes) { @($obj.boxes).Count } else { 0 }
+            $totalBreads = if ($null -ne $obj.summaryTotalBreads) { [int]$obj.summaryTotalBreads } else { 0 }
+            $lockedBool = if ($obj.locked) { 'true' } else { 'false' }
+            $escDate = $dateKey -replace '\\','\\' -replace '"','\"'
+            $escLabel = $labelStr -replace '\\','\\' -replace '"','\"'
+            $escSaved = $savedStr -replace '\\','\\' -replace '"','\"'
+            $dayEntries += "{`"date`":`"$escDate`",`"label`":`"$escLabel`",`"savedAt`":`"$escSaved`",`"boxCount`":$boxCount,`"totalBreads`":$totalBreads,`"locked`":$lockedBool}"
+          } catch {}
+        }
+        $listJson = "{`"days`":[" + ($dayEntries -join ',') + "]}"
+        Send-Json -Stream $stream -StatusCode 200 -StatusText 'OK' -JsonText $listJson
+        continue
+      }
+
+      # --- API: Read / Save / Delete a specific bake day (YYYY-MM-DD) ---
+      if ($path -match '^/api/days/(\d{4}-\d{2}-\d{2})$') {
+        $dayKey = $Matches[1]
+        $dayFile = Join-Path $DaysDir "$dayKey.json"
+
+        if ($method -eq 'GET') {
+          if (Test-Path $dayFile -PathType Leaf) {
+            $rawDay = [System.IO.File]::ReadAllText($dayFile, $Utf8NoBom)
+            Send-Json -Stream $stream -StatusCode 200 -StatusText 'OK' -JsonText "{`"exists`":true,`"day`":$rawDay}"
+          } else {
+            Send-Json -Stream $stream -StatusCode 404 -StatusText 'Not Found' -JsonText '{"exists":false,"day":null}'
+          }
+          continue
+        }
+
+        if ($method -eq 'PUT' -or $method -eq 'POST') {
+          $bodyText = $Utf8NoBom.GetString($req.Body)
+          try {
+            $null = $bodyText | ConvertFrom-Json
+          } catch {
+            Send-Json -Stream $stream -StatusCode 400 -StatusText 'Bad Request' -JsonText '{"error":"Invalid JSON payload"}'
+            continue
+          }
+          if (-not (Test-Path $DaysDir)) {
+            New-Item -ItemType Directory -Force -Path $DaysDir | Out-Null
+          }
+          $tmpDay = "$dayFile.tmp"
+          [System.IO.File]::WriteAllText($tmpDay, $bodyText, $Utf8NoBom)
+          [System.IO.File]::Copy($tmpDay, $dayFile, $true)
+          Remove-Item -Force $tmpDay -ErrorAction SilentlyContinue
+          $mtime = (Get-Item $dayFile).LastWriteTimeUtc.ToString('o')
+          Send-Json -Stream $stream -StatusCode 200 -StatusText 'OK' -JsonText "{`"ok`":true,`"date`":`"$dayKey`",`"savedAt`":`"$mtime`",`"file`":`"data/days/$dayKey.json`"}"
+          continue
+        }
+
+        if ($method -eq 'DELETE') {
+          if (Test-Path $dayFile -PathType Leaf) {
+            Remove-Item -Force $dayFile -ErrorAction SilentlyContinue
+          }
+          Send-Json -Stream $stream -StatusCode 200 -StatusText 'OK' -JsonText "{`"ok`":true,`"deleted`":`"$dayKey`"}"
+          continue
+        }
       }
 
       # --- Static file serving ---
