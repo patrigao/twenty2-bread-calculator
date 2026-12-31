@@ -191,18 +191,87 @@ export function computeTrayPlan(targetBreads, rawTraySizes, autoFillTrays = true
 }
 
 /**
+ * Picks the subset of full trays from `trays` whose sum is maximized without exceeding `budget`,
+ * while leaving at least one tray behind for flavored breads.
+ * Tie-breaks equal sums by preferring fewer trays (e.g., 1×12 over 2×6).
+ */
+function pickBestPureOriginalTrays(trays, allowedSizes, budget) {
+  if (budget <= 0 || trays.length <= 1) {
+    return { originalTrays: [], flavoredTrays: [...trays] };
+  }
+
+  // Only trays that are actually full (size in allowedSizes) are eligible to be delayed
+  const eligibleIndices = [];
+  for (let i = 0; i < trays.length; i++) {
+    if (allowedSizes.includes(trays[i]) && trays[i] <= budget) {
+      eligibleIndices.push(i);
+    }
+  }
+  if (eligibleIndices.length === 0) {
+    return { originalTrays: [], flavoredTrays: [...trays] };
+  }
+
+  const maxSelectCount = trays.length - 1; // must leave at least 1 tray for flavored breads
+  // DP map: sum -> { count, indices }
+  let dp = new Map([[0, { count: 0, indices: [] }]]);
+
+  for (const idx of eligibleIndices) {
+    const sz = trays[idx];
+    const snapshot = Array.from(dp.entries());
+    for (const [sum, entry] of snapshot) {
+      if (entry.count + 1 > maxSelectCount) continue;
+      const ns = sum + sz;
+      if (ns > budget) continue;
+      const prev = dp.get(ns);
+      if (!prev || entry.count + 1 < prev.count) {
+        dp.set(ns, { count: entry.count + 1, indices: [...entry.indices, idx] });
+      }
+    }
+  }
+
+  let bestSum = 0;
+  let bestEntry = null;
+  for (const [sum, entry] of dp.entries()) {
+    if (sum > bestSum || (sum === bestSum && bestEntry && entry.count < bestEntry.count)) {
+      bestSum = sum;
+      bestEntry = entry;
+    }
+  }
+
+  if (!bestEntry || bestSum === 0) {
+    return { originalTrays: [], flavoredTrays: [...trays] };
+  }
+
+  const pickedSet = new Set(bestEntry.indices);
+  const originalTrays = [];
+  const flavoredTrays = [];
+  for (let i = 0; i < trays.length; i++) {
+    if (pickedSet.has(i)) originalTrays.push(trays[i]);
+    else flavoredTrays.push(trays[i]);
+  }
+  originalTrays.sort((a, b) => b - a);
+  flavoredTrays.sort((a, b) => b - a);
+
+  return { originalTrays, flavoredTrays };
+}
+
+/**
  * Plans trays across Wave 1 (Flavored — baked first to cool & fill) and Wave 2 (Fresh Original —
- * baked last right before packing), while strictly honoring minimum total trays first and full trays.
+ * baked last right before packing):
+ *   1. Always computes the single optimal tray plan first (fewest trays, minimum buffer).
+ *   2. Delays Original breads ONLY for full trays composed 100% of Original breads.
+ *      Any Original breads that don't fill a full tray share a tray with flavored breads and
+ *      bake early in Wave 1 so those flavored breads have time to cool.
  */
 export function computeWaveTrayPlan(
   filledTarget,
   plainTarget,
   rawTraySizes,
   autoFillTrays = true,
-  bakeOriginalLast = true
+  bakeOriginalLast = true,
+  bufferFlavorIsPlain = true
 ) {
   const allowedSizes = normalizeTraySizes(rawTraySizes);
-  const maxCap = allowedSizes[allowedSizes.length - 1];
   const targetTotal = filledTarget + plainTarget;
 
   if (targetTotal <= 0) {
@@ -220,10 +289,14 @@ export function computeWaveTrayPlan(
     };
   }
 
-  // Single-wave when only plain, only flavored, or split baking disabled
-  if (!bakeOriginalLast || filledTarget <= 0 || plainTarget <= 0) {
-    const plan = computeTrayPlan(targetTotal, allowedSizes, autoFillTrays);
-    const isPlainOnly = filledTarget <= 0;
+  // Always compute the single global optimal tray plan (fewest trays, smallest buffer)
+  const plan = computeTrayPlan(targetTotal, allowedSizes, autoFillTrays);
+  const effectivePlain = plainTarget + (bufferFlavorIsPlain ? plan.bufferBreads : 0);
+  const effectiveFilled = filledTarget + (bufferFlavorIsPlain ? 0 : plan.bufferBreads);
+
+  // Single-wave when plain-only, flavored-only, or split baking disabled
+  if (!bakeOriginalLast || effectiveFilled <= 0 || effectivePlain <= 0) {
+    const isPlainOnly = effectiveFilled <= 0;
     return {
       ...plan,
       splitWaves: false,
@@ -231,86 +304,34 @@ export function computeWaveTrayPlan(
       originalTrays: isPlainOnly ? plan.trays : [],
       flavoredWaveBreads: isPlainOnly ? 0 : plan.totalBakedBreads,
       originalWaveBreads: isPlainOnly ? plan.totalBakedBreads : 0,
-      plainOnFlavoredWave: isPlainOnly ? 0 : plainTarget,
+      plainOnFlavoredWave: isPlainOnly ? 0 : effectivePlain,
       flavoredLayoutLabel: isPlainOnly ? '—' : plan.layoutLabel,
       originalLayoutLabel: isPlainOnly ? plan.layoutLabel : '—',
     };
   }
 
-  const mMin = Math.ceil(targetTotal / maxCap);
-  const mFlav = Math.ceil(filledTarget / maxCap);
-  const mOrig = Math.ceil(plainTarget / maxCap);
-
-  // Case 1: Splitting into separate Flavored & Original tray plans uses the exact same minimum trays!
-  if (mFlav + mOrig <= mMin) {
-    const flavPlan = computeTrayPlan(filledTarget, allowedSizes, autoFillTrays);
-    const spareOnFlav = flavPlan.totalBakedBreads - filledTarget;
-    // Place plain breads into any leftover slots on Wave 1 so we don't inflate flavored cream counts
-    const plainOnFlavoredWave = Math.min(plainTarget, spareOnFlav);
-    const remainingPlain = plainTarget - plainOnFlavoredWave;
-
-    if (remainingPlain > 0) {
-      const origPlan = computeTrayPlan(remainingPlain, allowedSizes, autoFillTrays);
-      if (flavPlan.trayCount + origPlan.trayCount <= mMin) {
-        const allTrays = [...flavPlan.trays, ...origPlan.trays];
-        const totalBakedBreads = flavPlan.totalBakedBreads + origPlan.totalBakedBreads;
-        return {
-          allowedSizes,
-          autoFillTrays,
-          trayCount: allTrays.length,
-          trays: allTrays,
-          totalBakedBreads,
-          targetBreads: targetTotal,
-          bufferBreads: totalBakedBreads - targetTotal,
-          layoutLabel: formatTrayLayout(allTrays),
-          allTraysFull: flavPlan.allTraysFull && origPlan.allTraysFull,
-          splitWaves: true,
-          flavoredTrays: flavPlan.trays,
-          originalTrays: origPlan.trays,
-          flavoredWaveBreads: flavPlan.totalBakedBreads,
-          originalWaveBreads: origPlan.totalBakedBreads,
-          plainOnFlavoredWave,
-          flavoredLayoutLabel: flavPlan.layoutLabel,
-          originalLayoutLabel: origPlan.layoutLabel,
-        };
-      }
-    }
-  }
-
-  // Case 2: Separate plans would exceed mMin (e.g. 16F + 14O = 30 -> mMin=3, mFlav+mOrig=4).
-  // Keep strictly mMin trays via combinedPlan, then dedicate as many pure full trays as possible
-  // to Wave 2 (Original) so as many Original breads as possible still bake fresh right before packing.
-  const combined = computeTrayPlan(targetTotal, allowedSizes, autoFillTrays);
-  const effectivePlain = plainTarget + combined.bufferBreads;
-  const originalTrays = [];
-  const flavoredTrays = [];
-  let plainBudget = effectivePlain;
-
-  // Pick largest trays that fit within pure plainBudget for Wave 2
-  const sortedDesc = [...combined.trays].sort((a, b) => b - a);
-  for (const sz of sortedDesc) {
-    if (sz <= plainBudget) {
-      originalTrays.push(sz);
-      plainBudget -= sz;
-    } else {
-      flavoredTrays.push(sz);
-    }
-  }
+  // Delay ONLY full trays that can be filled 100% with Original breads
+  const { originalTrays, flavoredTrays } = pickBestPureOriginalTrays(
+    plan.trays,
+    allowedSizes,
+    effectivePlain
+  );
 
   const splitWaves = originalTrays.length > 0 && flavoredTrays.length > 0;
-  const flavoredWaveBreads = flavoredTrays.reduce((a, b) => a + b, 0);
   const originalWaveBreads = originalTrays.reduce((a, b) => a + b, 0);
+  const flavoredWaveBreads = flavoredTrays.reduce((a, b) => a + b, 0);
+  const plainOnFlavoredWave = effectivePlain - originalWaveBreads;
 
   return {
-    ...combined,
-    trays: splitWaves ? [...flavoredTrays, ...originalTrays] : combined.trays,
+    ...plan,
+    trays: splitWaves ? [...flavoredTrays, ...originalTrays] : plan.trays,
     splitWaves,
-    flavoredTrays: splitWaves ? flavoredTrays : combined.trays,
+    flavoredTrays: splitWaves ? flavoredTrays : plan.trays,
     originalTrays: splitWaves ? originalTrays : [],
-    flavoredWaveBreads: splitWaves ? flavoredWaveBreads : combined.totalBakedBreads,
+    flavoredWaveBreads: splitWaves ? flavoredWaveBreads : plan.totalBakedBreads,
     originalWaveBreads: splitWaves ? originalWaveBreads : 0,
-    plainOnFlavoredWave: splitWaves ? plainBudget : plainTarget,
-    flavoredLayoutLabel: formatTrayLayout(splitWaves ? flavoredTrays : combined.trays),
+    plainOnFlavoredWave: splitWaves ? plainOnFlavoredWave : effectivePlain,
+    flavoredLayoutLabel: formatTrayLayout(splitWaves ? flavoredTrays : plan.trays),
     originalLayoutLabel: splitWaves ? formatTrayLayout(originalTrays) : '—',
   };
 }
@@ -348,21 +369,23 @@ export function calculateIngredients(state) {
     else targetPlain += c;
   }
 
-  // 2. Optimal tray spacing & fresh-Original wave plan
-  const trayPlan = computeWaveTrayPlan(
-    targetFilled,
-    targetPlain,
-    equipment.traySizes,
-    equipment.autoFillTrays !== false,
-    equipment.bakeOriginalLast !== false
-  );
-
   // Determine which flavor receives any buffer breads (default Original)
   const bufferFlavor =
     flavors.find((f) => f.id === equipment.bufferFlavorId) ||
     flavors.find((f) => f.id === 'original') ||
     flavors[0] ||
     null;
+  const bufferFlavorIsPlain = bufferFlavor ? !bufferFlavor.needsFilling : true;
+
+  // 2. Optimal tray spacing & fresh-Original wave plan (delays Original only for full pure-Original trays)
+  const trayPlan = computeWaveTrayPlan(
+    targetFilled,
+    targetPlain,
+    equipment.traySizes,
+    equipment.autoFillTrays !== false,
+    equipment.bakeOriginalLast !== false,
+    bufferFlavorIsPlain
+  );
 
   let totalBreads = 0;
   let filledBreads = 0;
@@ -762,7 +785,17 @@ export function calculateSchedule(state, ingredientSummary) {
       } else {
         const { duration, formulaNote } = computeStepDuration(step, context);
         if (duration > 0) {
-          mainChainDefs.push({ ...step, sourceStepId: step.id, duration, formulaNote });
+          let customNotes = step.notes;
+          if (
+            step.id === 'baking' &&
+            equipment.bakeOriginalLast !== false &&
+            filledBreads > 0 &&
+            trayPlan.plainOnFlavoredWave > 0
+          ) {
+            const minTray = trayPlan.allowedSizes[0];
+            customNotes = `${trayPlan.plainOnFlavoredWave} Original ${trayPlan.plainOnFlavoredWave === 1 ? 'bread shares' : 'breads share'} a tray with flavored breads (< ${minTray} full tray), so all trays bake early enough for flavored breads to cool.`;
+          }
+          mainChainDefs.push({ ...step, sourceStepId: step.id, duration, formulaNote, notes: customNotes });
         }
       }
     } else {
@@ -1006,7 +1039,7 @@ function calculateSplitWaveSchedule(
 
   const mixedNote =
     trayPlan.plainOnFlavoredWave > 0
-      ? `Includes ${trayPlan.plainOnFlavoredWave} original to fill tray space; remaining ${trayPlan.originalWaveBreads} original bake fresh last.`
+      ? `Includes ${trayPlan.plainOnFlavoredWave} Original ${trayPlan.plainOnFlavoredWave === 1 ? 'bread' : 'breads'} sharing a tray with flavored breads (baked early so flavored breads cool); remaining ${trayPlan.originalWaveBreads} Original fill ${trayPlan.originalTrays.length === 1 ? 'a full tray' : 'full trays'} and bake fresh last.`
       : 'Flavored breads bake first so they have time to cool before cream filling.';
 
   const bakeFlavStep = {

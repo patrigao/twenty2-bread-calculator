@@ -87,15 +87,30 @@
       const p61 = computeTrayPlan(61, [9, 12], true);
       assert('61 breads -> 3×12 + 3×9 = 63 (+2 buffer, 6 trays)', p61.trayCount === 6 && p61.totalBakedBreads === 63 && p61.bufferBreads === 2);
 
-      // Wave split tests (still strictly minimum trays!)
-      const w30 = computeWaveTrayPlan(24, 6, [9, 12], true, true);
-      assert('Wave split 24F+6O -> 3 trays (2×12 flav + 1×9 orig, +3 orig buf)', w30.splitWaves && w30.trayCount === 3 && w30.flavoredLayoutLabel === '2×12' && w30.originalLayoutLabel === '1×9' && w30.bufferBreads === 3, JSON.stringify(w30));
+      // Wave split tests: delay Original ONLY for full pure-Original trays (never add extra buffer just to split!)
+      const w30noSplit = computeWaveTrayPlan(24, 6, [9, 12], true, true, true);
+      assert('24F+6O (6 Orig < 9 full tray) -> 0 buffer, 1×12 + 2×9, all bake early (no split)', !w30noSplit.splitWaves && w30noSplit.trayCount === 3 && w30noSplit.bufferBreads === 0 && w30noSplit.layoutLabel === '1×12 + 2×9', JSON.stringify(w30noSplit));
 
-      const wMixed = computeWaveTrayPlan(16, 14, [9, 12], true, true);
-      assert('Wave split 16F+14O -> 3 trays (2×9 flav + 1×12 orig, 0 buf)', wMixed.splitWaves && wMixed.trayCount === 3 && wMixed.bufferBreads === 0 && wMixed.originalLayoutLabel === '1×12', JSON.stringify(wMixed));
+      const w18noSplit = computeWaveTrayPlan(12, 6, [9, 12], true, true, true);
+      assert('12F+6O (6 Orig < 9 full tray) -> 0 buffer, 2×9, all bake early (no split)', !w18noSplit.splitWaves && w18noSplit.trayCount === 2 && w18noSplit.bufferBreads === 0 && w18noSplit.layoutLabel === '2×9', JSON.stringify(w18noSplit));
 
-      const wSmall = computeWaveTrayPlan(6, 6, [9, 12], true, true);
-      assert('6F+6O stays 1 tray (no extra tray added)', !wSmall.splitWaves && wSmall.trayCount === 1 && wSmall.layoutLabel === '1×12', JSON.stringify(wSmall));
+      const w30evenSubset = computeWaveTrayPlan(12, 18, [9, 12], true, true, true);
+      assert('12F+18O -> exact subset delays 2×9 (all 18 Orig fresh) & 1×12 flav early (0 buf)', w30evenSubset.splitWaves && w30evenSubset.bufferBreads === 0 && w30evenSubset.originalLayoutLabel === '2×9' && w30evenSubset.flavoredLayoutLabel === '1×12', JSON.stringify(w30evenSubset));
+
+      const w21split = computeWaveTrayPlan(12, 9, [9, 12], true, true, true);
+      assert('12F+9O -> 1×12 flav early + 1×9 pure Orig delayed fresh (0 buf)', w21split.splitWaves && w21split.bufferBreads === 0 && w21split.originalLayoutLabel === '1×9' && w21split.flavoredLayoutLabel === '1×12', JSON.stringify(w21split));
+
+      const w21mixed = computeWaveTrayPlan(13, 8, [9, 12], true, true, true);
+      assert('13F+8O (8 Orig < 9 full tray) -> 0 buffer, all bake early', !w21mixed.splitWaves && w21mixed.bufferBreads === 0 && w21mixed.trayCount === 2, JSON.stringify(w21mixed));
+
+      const w61 = computeWaveTrayPlan(48, 13, [9, 12], true, true, true);
+      assert('48F+13O -> +2 Orig buf = 63 (15 Orig): delays 1×12 pure Orig, 3 Orig share flavored wave', w61.splitWaves && w61.bufferBreads === 2 && w61.totalBakedBreads === 63 && w61.originalLayoutLabel === '1×12' && w61.plainOnFlavoredWave === 3, JSON.stringify(w61));
+
+      const wMixed = computeWaveTrayPlan(16, 14, [9, 12], true, true, true);
+      assert('16F+14O -> 3 trays (2×9 flav + 1×12 pure Orig fresh, 2 Orig on flav wave, 0 buf)', wMixed.splitWaves && wMixed.trayCount === 3 && wMixed.bufferBreads === 0 && wMixed.originalLayoutLabel === '1×12' && wMixed.plainOnFlavoredWave === 2, JSON.stringify(wMixed));
+
+      const wSmall = computeWaveTrayPlan(6, 6, [9, 12], true, true, true);
+      assert('6F+6O stays 1 tray (all bake early)', !wSmall.splitWaves && wSmall.trayCount === 1 && wSmall.layoutLabel === '1×12', JSON.stringify(wSmall));
     }
 
     // Test 3: Split-wave schedule math on 48 breads (36F + 12O, finish 5:00 PM)

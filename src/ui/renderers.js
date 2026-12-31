@@ -150,9 +150,9 @@ function renderControlsCard(state, ing, schedule) {
             <input type="checkbox" data-action="toggle-auto-fill-trays" ${autoFill ? 'checked' : ''} />
             Buffer to full trays (fewest trays, no partial trays)
           </label>
-          <label class="checkbox-pill" title="Bake flavored trays first so they cool & fill while Original trays bake right before packing for peak freshness">
+          <label class="checkbox-pill" title="Delay Original breads only when they fill a full tray; mixed trays with flavored breads bake early so flavored breads cool">
             <input type="checkbox" data-action="toggle-bake-original-last" ${equipment.bakeOriginalLast !== false ? 'checked' : ''} />
-            Bake Original last (freshest, while flavored fill &amp; pack)
+            Delay full Original trays (bake freshest last)
           </label>
           <span class="field-help">${escapeHtml(traySummaryText)}</span>
         </div>
@@ -829,7 +829,7 @@ function renderEquipmentConfigCard(state) {
           </label>
           <label class="checkbox-pill">
             <input type="checkbox" data-action="toggle-bake-original-last" ${equipment.bakeOriginalLast !== false ? 'checked' : ''} />
-            Bake Original last (freshest, while flavored fill &amp; pack)
+            Delay full Original trays (bake freshest last; mixed trays bake early)
           </label>
         </div>
         <div class="field-card">

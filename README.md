@@ -12,7 +12,7 @@ An interactive web app for calculating scaled salt bread ingredient weights and 
   - Add custom flavors or edit any ingredient anytime.
 - **Parallel Backward-Scheduling Timeline & Gantt Chart**:
   - Works backward from your **Target Finish Date & Time** (default **5:00 PM**) to show exact **Start Mixing** and **Oven Bake** times (including day-before labels for overnight bakes).
-  - **Fresh-Original Split-Wave Baking**: Bakes **flavored breads first** so they have time to cool, get filled, and get packed, while **Original breads bake last** (overlapping with filling & packing flavored breads) so they finish right before final packing.
+  - **Fresh-Original Split-Wave Baking**: Delays **Original** breads to bake last (overlapping with filling & packing flavored breads, finishing right before final packing) **only for full pure-Original trays**. Any Original breads that share a tray with flavored breads bake early enough for the flavored breads to cool.
   - Models **parallel / overlapping tracks** — **Oven Preheat** overlapping the end of **Final Proof**, **Whipping Cream** (`45m`) overlapping **Flavored Baking & Cooling**, and **Original Baking** overlapping **Filling & Packing Flavored**.
   - Scales **Shaping**, **Baking** (full-tray optimizer combining 9- and 12-bread trays to minimize total trays and eliminate unfilled trays, with optional auto-buffering and tray-by-tray oven round times), **Filling**, and **Packing** dynamically based on batch size.
   - Supports **Same-Day** (100% yeast, 73°F baseline with optional temp/yeast proof auto-scaling), **Overnight** (25% yeast cold proof + morning warm-up), and **Custom** fermentation modes.
