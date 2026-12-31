@@ -37,6 +37,9 @@ function migrateState(parsed) {
   if (!Number.isFinite(Number(mergedEquipment.pickupBufferMinutes))) {
     mergedEquipment.pickupBufferMinutes = 15;
   }
+  if (!Number.isFinite(Number(mergedEquipment.pickupWindowMinutes))) {
+    mergedEquipment.pickupWindowMinutes = 20;
+  }
   delete mergedEquipment.traySize;
 
   let targetFinish = parsed.targetFinish || fallback.targetFinish;

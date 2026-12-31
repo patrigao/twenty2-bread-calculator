@@ -955,7 +955,12 @@ root.addEventListener('change', (e) => {
     const val = Number(el.value);
     if (!Number.isFinite(val)) return;
     store.update((s) => {
-      const minVal = field === 'mixerMaxBreads' || field === 'pickupBufferMinutes' ? 0 : 1;
+      const minVal =
+        field === 'mixerMaxBreads' ||
+        field === 'pickupBufferMinutes' ||
+        field === 'pickupWindowMinutes'
+          ? 0
+          : 1;
       s.equipment[field] = Math.max(minVal, val);
     });
     return;

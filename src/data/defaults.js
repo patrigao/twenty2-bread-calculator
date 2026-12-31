@@ -3,7 +3,7 @@
 
 import { getDefaultPacificFinishDateTimeLocal } from '../engine/time.js';
 
-export const SCHEMA_VERSION = 10;
+export const SCHEMA_VERSION = 11;
 
 export const DEFAULT_DOUGH_RECIPE = {
   name: '70g Salt Bread Dough',
@@ -163,6 +163,7 @@ export const DEFAULT_EQUIPMENT = {
   delayOriginalAt5pmOnly: true,   // apply fresh-Original delay ONLY to 5:00 PM & pooled late pickups
   poolLatePickupsAfter5pm: true,  // pool orders after 5:00 PM into the 5:00 PM batch to minimize extra buffer breads
   pickupBufferMinutes: 15,        // finish packing this many minutes before pickup time
+  pickupWindowMinutes: 20,        // busy doing pickups at default pickup time (e.g. 5:00–5:20 PM)
   bufferFlavorId: 'original',     // which flavor receives any extra buffer breads
   traysPerOvenLoad: 1,            // how many trays bake simultaneously
   mixerMaxBreads: 0,              // 0 = no split (single mixer batch); >0 splits dough & scales mixing

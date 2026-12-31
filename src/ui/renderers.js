@@ -1288,6 +1288,7 @@ const SHORT_BAR_LABELS = {
   packing_flavored: 'Pack',
   packing_original: 'Pack',
   pickup_buffer: 'Buffer',
+  pickup_window: 'Pickups',
 };
 
 function renderGanttChart(schedule) {
@@ -1339,6 +1340,8 @@ function renderGanttChart(schedule) {
             ? 'filling'
             : s.id.startsWith('pickup_buffer')
             ? 'pickup_buffer'
+            : s.id.startsWith('pickup_window')
+            ? 'pickup_window'
             : s.id.startsWith('packing_')
             ? 'packing'
             : s.id;
@@ -1352,7 +1355,7 @@ function renderGanttChart(schedule) {
 
           return `
             <div
-              class="gantt-bar ${s.isParallel ? 'is-parallel' : ''} ${s.isBuffer ? 'is-buffer' : ''}"
+              class="gantt-bar ${s.isParallel ? 'is-parallel' : ''} ${s.isBuffer ? 'is-buffer' : ''} ${s.isPickupWindow ? 'is-pickup-window' : ''}"
               data-track="${trackId}"
               style="left:${left.toFixed(2)}%; width:${width.toFixed(2)}%; ${displayLabel ? '' : 'padding:0;'}"
               title="${escapeHtml(tooltip)}"
@@ -1663,15 +1666,15 @@ function renderPreferencesSummaryCard(state) {
     },
     {
       title: 'Cooling & Parallel Preheating',
-      detail: `Flavored breads cool for ${coolStep?.baseMinutes ?? 60}m (${((coolStep?.baseMinutes ?? 60) / 60).toFixed(1).replace(/\.0$/, '')}h) before filling. Oven preheat runs in parallel at the end of Final Proof.`,
+      detail: `Flavored breads target ${coolStep?.baseMinutes ?? 60}m (${((coolStep?.baseMinutes ?? 60) / 60).toFixed(1).replace(/\.0$/, '')}h) cooling before filling as a soft limit — breads can be actively cooled when a late bake waits until after the ${equipment.pickupWindowMinutes ?? 20}m default pickup window. Oven preheat runs in parallel at the end of Final Proof.`,
     },
     {
       title: 'Fermentation, Temp & Humidity',
       detail: `Final proof baseline is ${proofStep?.baseMinutes ?? 150}m (${((proofStep?.baseMinutes ?? 150) / 60).toFixed(1)}h) at ${equipment.referenceTempF}°F, ${equipment.referenceHumidityPct ?? 60}% RH, 100% yeast (auto-scaled when enabled). Overnight mode defaults to 25% yeast + ${fermentation.overnightChillHours}h fridge chill + ${fermentation.overnightWarmupMinutes}m morning warm-up.`,
     },
     {
-      title: 'Batch-Scaled Step Durations & Pickup Buffer',
-      detail: `Mixing ${stepMap.get('mixing')?.baseMinutes ?? 15}m/mixer batch · Bulk rise ${stepMap.get('bulk_rise')?.baseMinutes ?? 60}m fixed · Shaping ${shapeStep?.baseMinutes ?? 60}m/${shapeStep?.referenceBatch ?? 48} breads · Filling ${fillStep?.baseMinutes ?? 30}m/${fillStep?.referenceBatch ?? 48} filled · Packing ${packStep?.baseMinutes ?? 15}m/${packStep?.referenceBatch ?? 48} breads · Packing finishes ${equipment.pickupBufferMinutes ?? 15}m before pickup.`,
+      title: 'Batch-Scaled Step Durations & Pickup Windows',
+      detail: `Mixing ${stepMap.get('mixing')?.baseMinutes ?? 15}m/mixer batch · Bulk rise ${stepMap.get('bulk_rise')?.baseMinutes ?? 60}m fixed · Shaping ${shapeStep?.baseMinutes ?? 60}m/${shapeStep?.referenceBatch ?? 48} breads · Filling ${fillStep?.baseMinutes ?? 30}m/${fillStep?.referenceBatch ?? 48} filled · Packing ${packStep?.baseMinutes ?? 15}m/${packStep?.referenceBatch ?? 48} breads · Packing finishes ${equipment.pickupBufferMinutes ?? 15}m before pickup · Busy ${equipment.pickupWindowMinutes ?? 20}m during default pickup (later bakes wait until after, trimming buffer/cooling if needed).`,
     },
     {
       title: 'Orders, Timezone & Daily History',
@@ -1832,9 +1835,12 @@ function renderEquipmentConfigCard(state) {
           <span class="field-help">Reference temp &amp; humidity where Final Proof takes its base duration (default 73°F, 60% RH = 2.5 hrs).</span>
         </div>
         <div class="field-card">
-          <label for="cfg-pickup-buf">Pre-Pickup Buffer (minutes)</label>
-          <input id="cfg-pickup-buf" type="number" class="input" min="0" max="120" step="5" data-action="set-equip-field" data-field="pickupBufferMinutes" value="${equipment.pickupBufferMinutes ?? 15}" />
-          <span class="field-help">Packing finishes this many minutes before each pickup time (default 15m).</span>
+          <label for="cfg-pickup-buf">Pre-Pickup Buffer &amp; Busy Pickup Window (min)</label>
+          <div style="display:flex; gap:8px;">
+            <input id="cfg-pickup-buf" type="number" class="input" style="flex:1;" min="0" max="120" step="5" data-action="set-equip-field" data-field="pickupBufferMinutes" value="${equipment.pickupBufferMinutes ?? 15}" title="Pre-pickup packing buffer (minutes)" />
+            <input id="cfg-pickup-win" type="number" class="input" style="flex:1;" min="0" max="120" step="5" data-action="set-equip-field" data-field="pickupWindowMinutes" value="${equipment.pickupWindowMinutes ?? 20}" title="Busy duration at default pickup time (minutes)" />
+          </div>
+          <span class="field-help">Finish packing ${equipment.pickupBufferMinutes ?? 15}m early; busy ${equipment.pickupWindowMinutes ?? 20}m doing default pickups (later bakes wait until after).</span>
         </div>
         <div class="field-card">
           <label for="cfg-bake-temp">Oven Bake Temperature (°F)</label>

@@ -507,6 +507,54 @@
       );
     }
 
+    // Test 11: 20m busy default pickup window (5:00–5:20 PM) & soft-limit active cooling trim
+    {
+      const state = createDefaultState();
+      state.targetFinish = '2026-12-31T17:00';
+      state.boxes = [
+        createBox({ id: 'pw1', name: 'Fifi 1', size: 4, pickupTime: '2026-12-31T19:00', items: { cookie_butter: 1, hojicha: 2, ube: 1 } }),
+        createBox({ id: 'pw2', name: 'Fifi 2', size: 4, pickupTime: '2026-12-31T19:00', items: { cookie_butter: 1, hojicha: 2, ube: 1 } }),
+        createBox({ id: 'pw3', name: 'Fifi 3', size: 6, pickupTime: '2026-12-31T19:00', items: { hojicha: 3, ube: 3 } }),
+        createBox({ id: 'pw4', name: 'Chris', size: 4, pickupTime: '2026-12-31T17:00', items: { hojicha: 2, milk_cream: 2 } }),
+        createBox({ id: 'pw5', name: 'Martina', size: 4, pickupTime: '2026-12-31T17:00', items: { hojicha: 1, milk_cream: 2, original: 1 } }),
+        createBox({ id: 'pw6', name: 'Tiffany', size: 6, pickupTime: '2026-12-31T17:00', items: { original: 6 } }),
+        createBox({ id: 'pw7', name: 'Sarah', size: 6, pickupTime: '2026-12-31T17:00', items: { cookie_butter: 1, hojicha: 2, original: 3 } }),
+        createBox({ id: 'pw8', name: 'Lily', size: 6, pickupTime: '2026-12-31T17:00', items: { cookie_butter: 1, hojicha: 2, milk_cream: 1, ube: 1, original: 1 } }),
+      ];
+
+      const ing = calculateIngredients(state);
+      const sched = calculateSchedule(state, ing);
+      const fivePmMs = parsePacificDateTimeMs('2026-12-31T17:00');
+      const fiveTwentyMs = fivePmMs + 20 * 60000;
+
+      const pickupWinStep = sched.steps.find((s) => s.isPickupWindow);
+      const sevenPmBake = sched.steps.find((s) => s.track === 'oven' && s.pickupBadge && s.pickupBadge.includes('7:00'));
+      const sevenPmCool = sched.steps.find((s) => s.id.startsWith('cooling_') && s.pickupBadge && s.pickupBadge.includes('7:00'));
+      const sevenPmBuf = sched.steps.find((s) => s.id.startsWith('pickup_buffer_') && s.pickupBadge && s.pickupBadge.includes('7:00'));
+
+      assert('5:00 PM busy pickup window emits 20m step (5:00 PM → 5:20 PM)',
+        Boolean(pickupWinStep) && pickupWinStep.startMs === fivePmMs && pickupWinStep.endMs === fiveTwentyMs && pickupWinStep.duration === 20
+      );
+      assert('7:00 PM Tray 4 waits until 5:20 PM (starts 5:20 PM, ends 5:50 PM)',
+        Boolean(sevenPmBake) && sevenPmBake.startMs === fiveTwentyMs && sevenPmBake.endMs === fiveTwentyMs + 30 * 60000,
+        sevenPmBake ? `${formatPacificClock(sevenPmBake.startMs)}–${formatPacificClock(sevenPmBake.endMs)}` : 'missing'
+      );
+      assert('7:00 PM soft-limit cooling trims first (42m active cool) while keeping full 15m pre-pickup buffer!',
+        Boolean(sevenPmCool) && sevenPmCool.duration === 42 && sevenPmCool.formulaNote.includes('active cool') &&
+        Boolean(sevenPmBuf) && sevenPmBuf.duration === 15,
+        JSON.stringify({ cool: sevenPmCool?.duration, buf: sevenPmBuf?.duration })
+      );
+
+      // With pickupWindowMinutes = 0, Tray 4 reverts to 5:02 PM with full 60m cooling
+      state.equipment.pickupWindowMinutes = 0;
+      const noWinSched = calculateSchedule(state, ing);
+      const noWinBake = noWinSched.steps.find((s) => s.track === 'oven' && s.pickupBadge && s.pickupBadge.includes('7:00'));
+      const noWinCool = noWinSched.steps.find((s) => s.id.startsWith('cooling_') && s.pickupBadge && s.pickupBadge.includes('7:00'));
+      assert('Setting pickupWindowMinutes=0 disables busy block & restores full 60m cooling',
+        !noWinSched.steps.some((s) => s.isPickupWindow) && noWinBake.startMs < fiveTwentyMs && noWinCool.duration === 60
+      );
+    }
+
     const passed = results.filter((r) => r.pass).length;
     const summaryEl = document.getElementById('summary');
     summaryEl.innerHTML = passed === results.length

@@ -2181,6 +2181,17 @@ function calculateMultiPickupSchedule(state, ingredientSummary, traysPerOvenLoad
   const earliestFinishMs = activePickups[0].finishMs;
   const targetFinishMs = activePickups[activePickups.length - 1].finishMs;
   const bufferMins = Math.max(0, Number(equipment.pickupBufferMinutes ?? 15) || 0);
+  const pickupWindowMins = Math.max(0, Number(equipment.pickupWindowMinutes ?? 20) || 0);
+  const defaultPickupTimePart = String(state.targetFinish || '17:00').split('T')[1] || '17:00';
+  const defaultPickupObj =
+    activePickups.find((p) => String(p.finishTime || '').endsWith(`T${defaultPickupTimePart}`)) || null;
+  const hasPostDefaultPickup = Boolean(
+    defaultPickupObj && activePickups.some((p) => p.finishMs > defaultPickupObj.finishMs)
+  );
+  const busyStartMs =
+    hasPostDefaultPickup && pickupWindowMins > 0 ? defaultPickupObj.finishMs : null;
+  const busyEndMs =
+    busyStartMs !== null ? busyStartMs + pickupWindowMins * MS_PER_MIN : null;
 
   // 1. Pre-compute per-pickup step durations & desired bake deadlines
   const pickupPlans = activePickups.map((p, idx) => {
@@ -2242,6 +2253,11 @@ function calculateMultiPickupSchedule(state, ingredientSummary, traysPerOvenLoad
       pickup: p,
       index: idx,
       tag: `${p.name} (${formatClock(p.finishMs)})`,
+      bufferMins,
+      origBufferMins: bufferMins,
+      trimmedBufferMins: 0,
+      origCoolMins: coolMins,
+      trimmedCoolMins: 0,
       packTotal,
       packOrigMins,
       packFlavMins,
@@ -2262,8 +2278,76 @@ function calculateMultiPickupSchedule(state, ingredientSummary, traysPerOvenLoad
     };
   });
 
+  // 1b. If the baker is busy during the default pickup window (e.g. 5:00–5:20 PM),
+  // delay post-default pickup bakes to start at or after busyEndMs (5:20 PM) by trimming
+  // pre-pickup buffer & cooling time when needed so the late pickup still finishes on time.
+  if (busyStartMs !== null && busyEndMs !== null) {
+    for (const pp of pickupPlans) {
+      if (pp.pickup.finishMs <= busyStartMs) continue;
+      if (pp.flavRounds === 0 && pp.origRounds === 0) continue;
+
+      const flavDur = pp.flavRounds * roundMins;
+      const origDur = pp.origRounds * roundMins;
+      const availableMins = Math.floor((pp.pickup.finishMs - busyEndMs) / MS_PER_MIN);
+
+      const computeNeededMins = (buf, cool) => {
+        if (pp.flavRounds > 0 && pp.origRounds > 0) {
+          return Math.max(flavDur + cool + pp.fillMins + pp.packFlavMins, flavDur + origDur) + pp.packOrigMins + buf;
+        }
+        if (pp.flavRounds > 0) {
+          return flavDur + cool + pp.fillMins + pp.packFlavMins + buf;
+        }
+        return origDur + pp.packOrigMins + buf;
+      };
+
+      const nominalNeeded = computeNeededMins(pp.bufferMins, pp.coolMins);
+      if (nominalNeeded <= availableMins) continue;
+
+      let effBuf = pp.bufferMins;
+      let effCool = pp.coolMins;
+      let deficit = nominalNeeded - availableMins;
+
+      // Stage 1: trim cooling first (1h cooling is a soft limit — baker can actively cool to compensate),
+      // keeping the full pre-pickup buffer intact down to a 20m active-cooling floor.
+      if (deficit > 0 && pp.flavRounds > 0 && effCool > 20) {
+        const cut = Math.min(deficit, effCool - 20);
+        effCool -= cut;
+        deficit -= cut;
+      }
+      // Stage 2: trim pre-pickup buffer down to 0m only if cooling already hit 20m (or wave is Original-only)
+      if (deficit > 0 && effBuf > 0) {
+        const cut = Math.min(deficit, effBuf);
+        effBuf -= cut;
+        deficit -= cut;
+      }
+      // Stage 3: if still tight, allow active cooling down to a 10m floor
+      if (deficit > 0 && pp.flavRounds > 0 && effCool > 10) {
+        const cut = Math.min(deficit, effCool - 10);
+        effCool -= cut;
+        deficit -= cut;
+      }
+
+      if (computeNeededMins(effBuf, effCool) <= availableMins) {
+        pp.trimmedBufferMins = pp.bufferMins - effBuf;
+        pp.trimmedCoolMins = pp.coolMins - effCool;
+        pp.bufferMins = effBuf;
+        pp.coolMins = effCool;
+        pp.packOrigEndMs = pp.pickup.finishMs - effBuf * MS_PER_MIN;
+        pp.packOrigStartMs = pp.packOrigEndMs - pp.packOrigMins * MS_PER_MIN;
+        pp.packFlavEndMs = pp.packOrigStartMs;
+        pp.packFlavStartMs = pp.packFlavEndMs - pp.packFlavMins * MS_PER_MIN;
+        pp.fillEndMs = pp.packFlavStartMs;
+        pp.fillStartMs = pp.fillEndMs - pp.fillMins * MS_PER_MIN;
+        pp.flavBakeDeadlineMs = pp.fillStartMs - effCool * MS_PER_MIN;
+      }
+    }
+  }
+
   // 2. Allocate oven slots in 2 passes (Pass 1: fresh Original waves; Pass 2: Flavored waves)
   const occupiedOven = [];
+  if (busyStartMs !== null && busyEndMs !== null) {
+    occupiedOven.push({ startMs: busyStartMs, endMs: busyEndMs, isBusyBlock: true });
+  }
 
   // Pass 1: Original waves (latest deadline first)
   const origRequests = pickupPlans
@@ -2376,6 +2460,15 @@ function calculateMultiPickupSchedule(state, ingredientSummary, traysPerOvenLoad
       });
 
       if (pp.coolMins > 0) {
+        const busyEndLabel = busyEndMs ? formatClock(busyEndMs) : '';
+        const coolFormula =
+          pp.trimmedCoolMins > 0
+            ? `${pp.coolMins}m active cool (−${pp.trimmedCoolMins}m off ${pp.origCoolMins}m soft limit)`
+            : `Fixed ${pp.coolMins}m`;
+        const coolNote =
+          pp.trimmedCoolMins > 0
+            ? `Actively cool breads to compensate (1h is a soft limit; trimmed ${pp.trimmedCoolMins}m so baking waits until after the ${formatClock(busyStartMs)}–${busyEndLabel} pickup window).`
+            : `Cool baked flavored trays for ${pBadge} before filling.`;
         scheduled.push({
           ...coolDef,
           id: `cooling_${p.id}`,
@@ -2385,8 +2478,8 @@ function calculateMultiPickupSchedule(state, ingredientSummary, traysPerOvenLoad
           name: `Cool Flavored · ${p.name}`,
           track: 'dough',
           duration: pp.coolMins,
-          formulaNote: `Fixed ${pp.coolMins}m`,
-          notes: `Cool baked flavored trays for ${pBadge} before filling.`,
+          formulaNote: coolFormula,
+          notes: coolNote,
           startMs: pp.flavSlot.endMs,
           endMs: pp.flavSlot.endMs + pp.coolMins * MS_PER_MIN,
           isParallel: false,
@@ -2491,7 +2584,16 @@ function calculateMultiPickupSchedule(state, ingredientSummary, traysPerOvenLoad
       });
     }
 
-    if (bufferMins > 0) {
+    if (pp.bufferMins > 0) {
+      const busyEndLabel = busyEndMs ? formatClock(busyEndMs) : '';
+      const bufFormula =
+        pp.trimmedBufferMins > 0
+          ? `${pp.bufferMins}m buffer (−${pp.trimmedBufferMins}m trimmed after ${busyEndLabel} pickups)`
+          : `${pp.bufferMins}m buffer before ${formatClock(p.finishMs)}`;
+      const bufNote =
+        pp.trimmedBufferMins > 0
+          ? `Trimmed from ${pp.origBufferMins}m so baking waits until after the ${formatClock(busyStartMs)}–${busyEndLabel} pickup window.`
+          : `Packing finishes ${pp.bufferMins}m early for ${pBadge}.`;
       scheduled.push({
         id: `pickup_buffer_${p.id}`,
         sourceStepId: 'pickup_buffer',
@@ -2499,13 +2601,32 @@ function calculateMultiPickupSchedule(state, ingredientSummary, traysPerOvenLoad
         pickupBadge: pBadge,
         name: `Ready / Pickup Buffer · ${p.name}`,
         track: 'packing',
-        duration: bufferMins,
-        formulaNote: `${bufferMins}m buffer before ${formatClock(p.finishMs)}`,
-        notes: `Packing finishes ${bufferMins}m early for ${pBadge}.`,
+        duration: pp.bufferMins,
+        formulaNote: bufFormula,
+        notes: bufNote,
         startMs: pp.packOrigEndMs,
         endMs: p.finishMs,
         isParallel: false,
         isBuffer: true,
+        overlapsWith: [],
+      });
+    }
+
+    if (busyStartMs !== null && p.finishMs === busyStartMs) {
+      scheduled.push({
+        id: `pickup_window_${p.id}`,
+        sourceStepId: 'pickup_window',
+        pickupId: p.id,
+        pickupBadge: pBadge,
+        name: `Pickup Window (Busy) · ${p.name}`,
+        track: 'packing',
+        duration: pickupWindowMins,
+        formulaNote: `${pickupWindowMins}m busy doing pickups`,
+        notes: `Busy handling ${formatClock(busyStartMs)} pickups — later pickup bakes wait until ${formatClock(busyEndMs)}.`,
+        startMs: busyStartMs,
+        endMs: busyEndMs,
+        isParallel: false,
+        isPickupWindow: true,
         overlapsWith: [],
       });
     }
@@ -2609,7 +2730,9 @@ function calculateMultiPickupSchedule(state, ingredientSummary, traysPerOvenLoad
     milestones: {
       startMixMs: mixStep?.startMs ?? scheduleStartMs,
       bakeStartMs: earliestBakeStartMs,
-      bakeEndMs: occupiedOven.reduce((m, s) => Math.max(m, s.endMs), earliestBakeStartMs),
+      bakeEndMs: occupiedOven
+        .filter((s) => !s.isBusyBlock)
+        .reduce((m, s) => Math.max(m, s.endMs), earliestBakeStartMs),
       originalBakeStartMs: firstOrigBakeStartMs,
       fillStartMs: Number.isFinite(earliestFillStartMs) ? earliestFillStartMs : null,
     },
