@@ -7,6 +7,13 @@ import {
   formatWeight,
   getDayOffsetLabel,
 } from '../engine/calculator.js';
+import {
+  formatPacificDateTimeWithTz,
+  formatPacificPrettyDateKey,
+  formatPacificShortDate,
+  getPacificDateKey,
+  getPacificTzLabel,
+} from '../engine/time.js';
 
 export function escapeHtml(str) {
   return String(str ?? '')
@@ -64,10 +71,7 @@ export function renderPlannerView(state, ing, schedule, uiLocal, context = {}) {
 }
 
 function formatDayDatePretty(dateKey) {
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(dateKey || '')) return dateKey || '';
-  const [y, m, d] = dateKey.split('-').map(Number);
-  const dt = new Date(y, m - 1, d);
-  return dt.toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' });
+  return formatPacificPrettyDateKey(dateKey);
 }
 
 function renderBakeDayBar(effectiveState, masterState, daysList, viewingDay, uiLocal) {
@@ -95,12 +99,7 @@ function renderBakeDayBar(effectiveState, masterState, daysList, viewingDay, uiL
     })
     .join('');
 
-  const defaultNewDate = (() => {
-    const dt = new Date();
-    dt.setDate(dt.getDate() + 1);
-    const pad = (n) => String(n).padStart(2, '0');
-    return `${dt.getFullYear()}-${pad(dt.getMonth() + 1)}-${pad(dt.getDate())}`;
-  })();
+  const defaultNewDate = getPacificDateKey(1);
 
   const newDayFormHtml = uiLocal.showNewDayForm
     ? `<div class="new-day-form">
@@ -155,9 +154,7 @@ function renderBakeDayBar(effectiveState, masterState, daysList, viewingDay, uiL
 
 function renderHistoricalBanner(viewingDay, masterState, showRecipeRef) {
   const prettyDate = formatDayDatePretty(viewingDay.date);
-  const savedTime = viewingDay.savedAt
-    ? new Date(viewingDay.savedAt).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })
-    : '';
+  const savedTime = viewingDay.savedAt ? formatPacificDateTimeWithTz(viewingDay.savedAt) : '';
 
   return `
     <section class="history-banner">
@@ -363,7 +360,7 @@ function renderControlsCard(state, ing, schedule, isReadOnly) {
     <section class="card no-print">
       <div class="controls-grid">
         <div class="control-group">
-          <span class="control-label">Default Pickup Time</span>
+          <span class="control-label">Default Pickup Time (PST)</span>
           <div style="display:flex; gap:6px; flex-wrap:wrap; align-items:center;">
             <input
               type="datetime-local"
@@ -731,11 +728,8 @@ function renderScheduleCard(state, ing, schedule, isReadOnly = false) {
     ? formatDateTimeShort(schedule.milestones.bakeStartMs, schedule.targetFinishMs)
     : '—';
   const finishClock = formatClock(schedule.targetFinishMs);
-  const finishDate = new Date(schedule.targetFinishMs).toLocaleDateString([], {
-    weekday: 'short',
-    month: 'short',
-    day: 'numeric',
-  });
+  const finishDate = formatPacificShortDate(schedule.targetFinishMs);
+  const tzLabel = getPacificTzLabel(schedule.targetFinishMs);
 
   const ganttHtml = renderGanttChart(schedule);
 
@@ -811,8 +805,8 @@ function renderScheduleCard(state, ing, schedule, isReadOnly = false) {
           <h2 class="card-title">Baking Schedule</h2>
           <p class="card-subtitle">${
             schedule.multiPickup
-              ? `Multi-pickup schedule (${schedule.pickupCount} pickup times · ${formatClock(schedule.earliestFinishMs)} to ${finishClock}) with parallel tracks`
-              : `Backward-scheduled from ${escapeHtml(finishDate)} at ${finishClock} with parallel tracks`
+              ? `Multi-pickup schedule (${schedule.pickupCount} pickup times · ${formatClock(schedule.earliestFinishMs)} to ${finishClock} ${escapeHtml(tzLabel)}) with parallel tracks`
+              : `Backward-scheduled from ${escapeHtml(finishDate)} at ${finishClock} ${escapeHtml(tzLabel)} with parallel tracks`
           }</p>
         </div>
         ${!isReadOnly ? `<button class="btn btn-ghost btn-xs no-print" data-action="clear-step-checks">Reset checks</button>` : ''}
@@ -836,7 +830,7 @@ function renderScheduleCard(state, ing, schedule, isReadOnly = false) {
           }</div>
         </div>
         <div class="kpi-card">
-          <div class="kpi-label">${schedule.multiPickup ? 'Pickups' : 'Target Finish'}</div>
+          <div class="kpi-label">${schedule.multiPickup ? `Pickups (${escapeHtml(tzLabel)})` : `Target Finish (${escapeHtml(tzLabel)})`}</div>
           <div class="kpi-value">${schedule.multiPickup ? formatClock(schedule.earliestFinishMs) : finishClock}</div>
           <div class="kpi-sub">${
             schedule.multiPickup

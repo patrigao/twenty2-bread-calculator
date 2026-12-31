@@ -6,27 +6,23 @@ import {
   formatDuration,
   formatWeight,
 } from '../engine/calculator.js';
+import { formatPacificFullDateTimeWithTz, getPacificTzLabel } from '../engine/time.js';
 
 export function buildBakeSheetText(state, ing, schedule) {
   const r = state.ui.rounding;
   const lines = [];
   const flavorNameById = new Map(state.flavors.map((f) => [f.id, f.name]));
 
+  const tzLabel = getPacificTzLabel(schedule.targetFinishMs);
   lines.push(`TWENTY2 SALT BREAD BAKE SHEET`);
   if (schedule.multiPickup) {
     lines.push(
-      `Pickups (${schedule.pickupCount}): ${ing.activePickups
+      `Pickups (${schedule.pickupCount}, ${tzLabel}): ${ing.activePickups
         .map((p) => `${formatClock(p.finishMs)} (${p.targetBreads} breads, ${p.boxLabel})`)
         .join(' | ')}`
     );
   } else {
-    const finishStr = new Date(schedule.targetFinishMs).toLocaleString([], {
-      weekday: 'short',
-      month: 'short',
-      day: 'numeric',
-      hour: 'numeric',
-      minute: '2-digit',
-    });
+    const finishStr = formatPacificFullDateTimeWithTz(schedule.targetFinishMs);
     lines.push(`Pickup Time: ${finishStr}`);
   }
 
@@ -68,7 +64,7 @@ export function buildBakeSheetText(state, ing, schedule) {
     lines.push('');
   }
 
-  lines.push(`=== SCHEDULE (Start: ${formatDateTimeShort(schedule.scheduleStartMs, schedule.targetFinishMs)}) ===`);
+  lines.push(`=== SCHEDULE (${tzLabel} · Start: ${formatDateTimeShort(schedule.scheduleStartMs, schedule.targetFinishMs)}) ===`);
   const roundsMap = schedule.roundsByStepId || {};
   for (const s of schedule.steps) {
     const start = formatDateTimeShort(s.startMs, schedule.targetFinishMs);

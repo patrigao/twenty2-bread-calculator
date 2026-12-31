@@ -1,6 +1,8 @@
 // Default recipes, flavor variations, equipment, and timing rules
 // Derived from the twenty2 spreadsheet (70g salt bread recipe) + baker specifications.
 
+import { getDefaultPacificFinishDateTimeLocal } from '../engine/time.js';
+
 export const SCHEMA_VERSION = 6;
 
 export const DEFAULT_DOUGH_RECIPE = {
@@ -327,11 +329,8 @@ export const DEFAULT_BATCH_COUNTS = {
 };
 
 export function getDefaultFinishDateTimeLocal() {
-  // Default to tomorrow at 5:00 PM
-  const now = new Date();
-  const target = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1, 17, 0, 0, 0);
-  const pad = (n) => String(n).padStart(2, '0');
-  return `${target.getFullYear()}-${pad(target.getMonth() + 1)}-${pad(target.getDate())}T${pad(target.getHours())}:${pad(target.getMinutes())}`;
+  // Default to today at 5:00 PM Pacific Time (PST)
+  return getDefaultPacificFinishDateTimeLocal(17, 0);
 }
 
 export function createBox({

@@ -2,6 +2,7 @@
 
 import { createBox, createDefaultBoxes } from './data/defaults.js';
 import { calculateIngredients, calculateSchedule } from './engine/calculator.js';
+import { getPacificDateKey } from './engine/time.js';
 import { createStore } from './state/store.js';
 import { buildBakeSheetText } from './ui/exportText.js';
 import { renderConfigView, renderPlannerView } from './ui/renderers.js';
@@ -141,10 +142,7 @@ printBtn.addEventListener('click', () => {
 function setHourOnDateTimeLocal(dateTimeStr, hour24) {
   const [datePart] = (dateTimeStr || '').split('T');
   const pad = (n) => String(n).padStart(2, '0');
-  const fallbackDate = new Date();
-  const dPart =
-    datePart ||
-    `${fallbackDate.getFullYear()}-${pad(fallbackDate.getMonth() + 1)}-${pad(fallbackDate.getDate())}`;
+  const dPart = datePart || getPacificDateKey(0);
   return `${dPart}T${pad(hour24)}:00`;
 }
 
@@ -173,10 +171,7 @@ root.addEventListener('click', (e) => {
   if (action === 'open-new-day-form') {
     uiLocal.showNewDayForm = true;
     uiLocal.cloneSourceDate = null;
-    const nextDt = new Date();
-    nextDt.setDate(nextDt.getDate() + 1);
-    const pad = (n) => String(n).padStart(2, '0');
-    uiLocal.newDayDate = `${nextDt.getFullYear()}-${pad(nextDt.getMonth() + 1)}-${pad(nextDt.getDate())}`;
+    uiLocal.newDayDate = getPacificDateKey(1);
     uiLocal.newDayLabel = '';
     render();
     return;
@@ -185,10 +180,7 @@ root.addEventListener('click', (e) => {
   if (action === 'clone-historical-day') {
     uiLocal.showNewDayForm = true;
     uiLocal.cloneSourceDate = el.dataset.date;
-    const nextDt = new Date();
-    nextDt.setDate(nextDt.getDate() + 1);
-    const pad = (n) => String(n).padStart(2, '0');
-    uiLocal.newDayDate = `${nextDt.getFullYear()}-${pad(nextDt.getMonth() + 1)}-${pad(nextDt.getDate())}`;
+    uiLocal.newDayDate = getPacificDateKey(1);
     const vDay = store.getViewingDay();
     uiLocal.newDayLabel = vDay?.label ? `${vDay.label} (copy)` : '';
     render();

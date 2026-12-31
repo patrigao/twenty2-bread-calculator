@@ -2,14 +2,16 @@
 // Supports boxes of 4 & 6 breads, multiple pickup times, optimal full-tray spacing
 // (delaying pure full Original trays last), and parallel backward-scheduling with oven de-confliction.
 
+import {
+  formatPacificClock,
+  getPacificDayOffsetLabel,
+  parsePacificDateTimeMs,
+} from './time.js';
+
 const MS_PER_MIN = 60_000;
 
 export function parseLocalDateTime(str) {
-  if (!str) return new Date();
-  const [datePart, timePart = '17:00'] = str.split('T');
-  const [y, m, d] = datePart.split('-').map(Number);
-  const [hh, mm] = timePart.split(':').map(Number);
-  return new Date(y, (m || 1) - 1, d || 1, hh || 0, mm || 0, 0, 0);
+  return new Date(parsePacificDateTimeMs(str));
 }
 
 export function formatWeight(grams, rounding = '0.1') {
@@ -37,21 +39,11 @@ export function formatDuration(totalMinutes) {
 }
 
 export function formatClock(ms) {
-  const d = new Date(ms);
-  return d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+  return formatPacificClock(ms);
 }
 
 export function getDayOffsetLabel(ms, refFinishMs) {
-  const d = new Date(ms);
-  const t = new Date(refFinishMs);
-  const dDay = new Date(d.getFullYear(), d.getMonth(), d.getDate());
-  const tDay = new Date(t.getFullYear(), t.getMonth(), t.getDate());
-  const diffDays = Math.round((dDay - tDay) / (24 * 60 * MS_PER_MIN));
-  if (diffDays === 0) return 'Bake day';
-  if (diffDays === -1) return 'Day before';
-  if (diffDays < -1) return `${Math.abs(diffDays)} days before`;
-  if (diffDays === 1) return 'Next day';
-  return `+${diffDays} days`;
+  return getPacificDayOffsetLabel(ms, refFinishMs);
 }
 
 export function formatDateTimeShort(ms, refFinishMs) {

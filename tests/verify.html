@@ -23,6 +23,11 @@
       computeTrayPlan,
       computeWaveTrayPlan,
     } from '../src/engine/calculator.js';
+    import {
+      formatPacificClock,
+      getPacificTzLabel,
+      parsePacificDateTimeMs,
+    } from '../src/engine/time.js';
 
     const results = [];
     function assert(name, condition, detail = '') {
@@ -174,8 +179,16 @@
       assert('Tight 3pm Original + 5pm Flavored/Original resolves with ZERO oven overlap', !hasOvenOverlap && ovenSteps.length === 3);
       // 3:00 PM Original should keep its fresh slot ending right before 3:00 PM packing (within 10m of 3:00 PM)
       const p1Orig = ovenSteps.find((s) => s.pickupBadge && s.pickupBadge.includes('3:00'));
-      const threePmMs = new Date(2026, 11, 31, 15, 0, 0).getTime();
+      const threePmMs = parsePacificDateTimeMs('2026-12-31T15:00');
       assert('3:00 PM Original stays fresh right before 3:00 PM pickup', p1Orig && (threePmMs - p1Orig.endMs) <= 10 * 60000);
+    }
+
+    // Test 6b: Pacific Time (PST) parsing & formatting
+    {
+      const fivePmPstMs = parsePacificDateTimeMs('2026-12-31T17:00');
+      assert('2026-12-31T17:00 PST parses to 2027-01-01T01:00:00.000Z (UTC-8)', new Date(fivePmPstMs).toISOString() === '2027-01-01T01:00:00.000Z', new Date(fivePmPstMs).toISOString());
+      assert('formatPacificClock renders 5:00 PM', formatPacificClock(fivePmPstMs) === '5:00 PM', formatPacificClock(fivePmPstMs));
+      assert('Winter Pacific tz label is PST', getPacificTzLabel(fivePmPstMs) === 'PST', getPacificTzLabel(fivePmPstMs));
     }
 
     // Test 6: Humidity scaling & Plain-only skip logic
