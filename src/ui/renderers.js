@@ -492,9 +492,9 @@ function renderControlsCard(state, ing, schedule, isReadOnly) {
             <input type="checkbox" data-action="toggle-auto-fill-trays" ${autoFill ? 'checked' : ''} ${dis} />
             Buffer to full trays (fewest trays, no partial trays)
           </label>
-          <label class="checkbox-pill" title="Delay Original breads only for full pure-Original trays at 5:00 PM pickups; early/late pickups & mixed trays bake early">
+          <label class="checkbox-pill" title="Delay Original breads for full pure-Original trays at 5:00 PM & pooled late pickups; early pickups & mixed trays bake early">
             <input type="checkbox" data-action="toggle-bake-original-last" ${equipment.bakeOriginalLast !== false ? 'checked' : ''} ${dis} />
-            Delay full Original trays (${equipment.delayOriginalAt5pmOnly !== false ? '5 PM only' : 'all pickups'})
+            Delay full Original trays (${equipment.delayOriginalAt5pmOnly !== false ? '5 PM+ only' : 'all pickups'})
           </label>
           <span class="field-help">${escapeHtml(traySummaryText)}</span>
         </div>
@@ -1305,11 +1305,11 @@ function renderPreferencesSummaryCard(state) {
       }`,
     },
     {
-      title: 'Fresh Original Delay (5:00 PM Only)',
+      title: 'Fresh Original Delay (5:00 PM & Pooled Late)',
       detail:
         equipment.bakeOriginalLast !== false
-          ? `Delays Original breads to bake last (overlapping filling & flavored packing, finishing right before final packing) ONLY when they fill a full pure-Original tray${
-              equipment.delayOriginalAt5pmOnly !== false ? ' at 5:00 PM pickups' : ''
+          ? `Delays Original breads to bake last (overlapping filling & flavored packing, finishing right before final packing) ONLY when the Original count fills a full pure-Original tray${
+              equipment.delayOriginalAt5pmOnly !== false ? ' (for 5:00 PM and pooled late pickups; early pickups bake together)' : ''
             }. Mixed trays with flavored breads always bake early so flavored breads can cool.`
           : 'Disabled — all trays bake together in one wave.',
     },
@@ -1317,7 +1317,7 @@ function renderPreferencesSummaryCard(state) {
       title: 'Late Pickups (After 5:00 PM)',
       detail:
         equipment.poolLatePickupsAfter5pm !== false
-          ? 'Orders with pickup times after 5:00 PM are pooled with the 5:00 PM batch (or pooled together if no 5:00 PM order exists) to minimize extra buffer breads and oven rounds; late pickups do not trigger delayed Original bakes.'
+          ? 'Prioritizes minimizing extra buffer breads by pooling pickups after 5:00 PM into the 5:00 PM batch (or pooling late orders together if no 5:00 PM order exists). Original breads still delay if the pooled Original count fills a full tray.'
           : 'Scheduled as separate late pickup waves.',
     },
     {
@@ -1465,11 +1465,11 @@ function renderEquipmentConfigCard(state) {
           </label>
           <label class="checkbox-pill">
             <input type="checkbox" data-action="toggle-delay-5pm-only" ${equipment.delayOriginalAt5pmOnly !== false ? 'checked' : ''} />
-            Apply fresh Original delay to 5:00 PM pickups only
+            Apply fresh Original delay to 5:00 PM &amp; pooled late pickups only (not early pickups)
           </label>
           <label class="checkbox-pill">
             <input type="checkbox" data-action="toggle-pool-late-pickups" ${equipment.poolLatePickupsAfter5pm !== false ? 'checked' : ''} />
-            Pool pickups after 5:00 PM with 5:00 PM batch (minimize extra buffer)
+            Pool pickups after 5:00 PM with 5:00 PM batch (minimize extra buffer; delay full Original trays)
           </label>
         </div>
         <div class="field-card">

@@ -278,7 +278,7 @@
       const earlyIng = calculateIngredients(earlyState);
       assert('2:00 PM pickup (12 Orig + 12 Flav) does NOT delay Original (5pm-only rule)', !earlyIng.trayPlan.splitWaves);
 
-      // 8c: 5:00 PM (36 Flavored) + 6:00 PM (12 Original) -> pooled 4×12, NO Original delay because Original is for 6pm!
+      // 8c: 5:00 PM (36 Flavored) + 6:00 PM (12 Original) -> pooled 4×12 (0 buffer!), AND since 12 Original fills a full tray, delays 1×12 Original!
       const lateOrigState = createDefaultState();
       lateOrigState.boxes = [
         createBox({ id: 'f1', name: 'F1', size: 6, pickupTime: '2026-12-31T17:00', items: { hojicha: 6 } }),
@@ -291,7 +291,21 @@
         createBox({ id: 'l2', name: 'Late 2', size: 6, pickupTime: '2026-12-31T18:00', items: { original: 6 } }),
       ];
       const lateOrigIng = calculateIngredients(lateOrigState);
-      assert('6:00 PM Original (12) pooled with 5:00 PM Flavored (36) -> 0 buffer, NO Original delay', lateOrigIng.bufferBreads === 0 && !lateOrigIng.trayPlan.splitWaves);
+      assert('6:00 PM Original (12) pooled with 5:00 PM Flavored (36) -> 0 buffer AND delays 1×12 full Original tray', lateOrigIng.bufferBreads === 0 && lateOrigIng.trayPlan.splitWaves && lateOrigIng.trayPlan.originalLayoutLabel === '1×12');
+
+      // 8d: 5:00 PM (36 Flavored) + 6:00 PM (4 Original) -> pooled 2×12 + 2×9 = 42 (+2 buf = 6 Orig < 9), NO delay & min buffer
+      const lateSmallOrigState = createDefaultState();
+      lateSmallOrigState.boxes = [
+        createBox({ id: 'sf1', name: 'F1', size: 6, pickupTime: '2026-12-31T17:00', items: { hojicha: 6 } }),
+        createBox({ id: 'sf2', name: 'F2', size: 6, pickupTime: '2026-12-31T17:00', items: { hojicha: 6 } }),
+        createBox({ id: 'sf3', name: 'F3', size: 6, pickupTime: '2026-12-31T17:00', items: { ube: 6 } }),
+        createBox({ id: 'sf4', name: 'F4', size: 6, pickupTime: '2026-12-31T17:00', items: { ube: 6 } }),
+        createBox({ id: 'sf5', name: 'F5', size: 6, pickupTime: '2026-12-31T17:00', items: { milk_cream: 6 } }),
+        createBox({ id: 'sf6', name: 'F6', size: 6, pickupTime: '2026-12-31T17:00', items: { milk_cream: 6 } }),
+        createBox({ id: 'sl1', name: 'Late Small', size: 4, pickupTime: '2026-12-31T18:00', items: { original: 4 } }),
+      ];
+      const lateSmallIng = calculateIngredients(lateSmallOrigState);
+      assert('6:00 PM Original (4) pooled with 5:00 PM Flavored (36) -> +2 buf (6 Orig < 9), no delay', lateSmallIng.bufferBreads === 2 && !lateSmallIng.trayPlan.splitWaves);
     }
 
     const passed = results.filter((r) => r.pass).length;
