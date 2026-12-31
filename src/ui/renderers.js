@@ -1188,7 +1188,7 @@ function renderScheduleCard(state, ing, schedule, isReadOnly = false) {
             ${dayLbl !== 'Bake day' ? `<span class="step-day">${escapeHtml(dayLbl)}</span>` : ''}
             ${startClock} → ${endClock}
           </div>
-          <div>
+          <div class="step-body">
             <div class="step-title">
               ${escapeHtml(step.name)}
               ${step.pickupBadge ? `<span class="step-pickup-badge">${escapeHtml(step.pickupBadge)}</span>` : ''}
