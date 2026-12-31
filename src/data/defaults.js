@@ -1,7 +1,7 @@
 // Default recipes, flavor variations, equipment, and timing rules
 // Derived from the twenty2 spreadsheet (70g salt bread recipe) + baker specifications.
 
-export const SCHEMA_VERSION = 2;
+export const SCHEMA_VERSION = 3;
 
 export const DEFAULT_DOUGH_RECIPE = {
   name: '70g Salt Bread Dough',
@@ -265,12 +265,12 @@ export const DEFAULT_STEPS = [
     name: 'Cool Before Filling / Packing',
     track: 'dough',
     enabled: true,
-    baseMinutes: 20,
+    baseMinutes: 60,
     scalingMode: 'fixed',
     referenceBatch: 48,
     minMinutes: 0,
     anchor: 'dough_chain',
-    notes: 'Cool last tray so whipped cream does not melt. Set to 0 if filling earlier trays while later trays bake.',
+    notes: 'Flavored breads cool 1 hour before piping whipped cream. Configurable in settings.',
   },
   {
     id: 'whip_cream',

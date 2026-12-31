@@ -122,6 +122,7 @@
       const byId = Object.fromEntries(sched.steps.map((s) => [s.id, s]));
 
       assert('Split-wave active on 36F + 12O', sched.splitWaves === true);
+      assert('Cool Flavored = 60m (1 hour)', byId.cooling.duration === 60, `got ${byId.cooling.duration}`);
       assert('Bake Flavored = 90m (3 trays)', byId.baking_flavored.duration === 90);
       assert('Bake Original = 30m (1 tray)', byId.baking_original.duration === 30);
       assert('Pack Original = 4m ending at 5:00 PM', byId.packing_original.duration === 4 && byId.packing_original.endMs === sched.targetFinishMs);
@@ -134,21 +135,21 @@
       assert('Split-wave saves 100m total via parallel tracks (25 preheat + 45 whip + 30 orig bake)', sched.timeSavedMinutes === 100, `got ${sched.timeSavedMinutes}`);
     }
 
-    // Test 4: Heavy-Original split-wave (24F + 24O): oven runs back-to-back, flavored cool/fill/pack inside Original bake
+    // Test 4: Heavy-Original split-wave (12F + 36O = 90m Original bake > 60m cool + 8m fill + 4m pack):
+    // oven runs back-to-back, and flavored cool/fill/pack all finish inside Original bake!
     {
       const state = createDefaultState();
       state.targetFinish = '2026-12-31T17:00';
       for (const f of state.flavors) state.batchCounts[f.id] = 0;
-      state.batchCounts.original = 24;
+      state.batchCounts.original = 36;
       state.batchCounts.hojicha = 12;
-      state.batchCounts.ube = 12;
       const ing = calculateIngredients(state);
       const sched = calculateSchedule(state, ing);
       const byId = Object.fromEntries(sched.steps.map((s) => [s.id, s]));
 
-      assert('24F+24O: Bake Flavored (60m) ends right when Bake Original (60m) starts', byId.baking_flavored.endMs === byId.baking_original.startMs);
-      assert('24F+24O: Pack Flavored finishes before Bake Original ends', byId.packing_flavored.endMs <= byId.baking_original.endMs);
-      assert('24F+24O: Bake Original ends right at Pack Original start', byId.baking_original.endMs === byId.packing_original.startMs);
+      assert('12F+36O: Bake Flavored (30m) ends right when Bake Original (90m) starts', byId.baking_flavored.endMs === byId.baking_original.startMs);
+      assert('12F+36O: Pack Flavored finishes before Bake Original ends', byId.packing_flavored.endMs <= byId.baking_original.endMs);
+      assert('12F+36O: Bake Original ends right at Pack Original start', byId.baking_original.endMs === byId.packing_original.startMs);
     }
 
     // Test 5: Turning OFF bakeOriginalLast reverts to single-wave baking

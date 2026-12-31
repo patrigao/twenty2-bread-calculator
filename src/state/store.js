@@ -12,7 +12,8 @@ function loadInitialState() {
     const parsed = JSON.parse(raw);
     if (!parsed || typeof parsed !== 'object') return fallback;
 
-    const isOldSchema = parsed.schemaVersion !== SCHEMA_VERSION;
+    const prevVersion = Number(parsed.schemaVersion) || 1;
+    const isOldSchema = prevVersion < SCHEMA_VERSION;
 
     // Shallow-safe merge so any newly added keys still get defaults while preserving user edits
     const mergedEquipment = { ...fallback.equipment, ...(parsed.equipment || {}) };
@@ -24,10 +25,20 @@ function loadInitialState() {
     }
     delete mergedEquipment.traySize;
 
-    // If upgrading from v1 where default finish was 11:00, migrate default finish to 17:00
+    // Migrate old default finish (11:00 -> 17:00) from v1
     let targetFinish = parsed.targetFinish || fallback.targetFinish;
-    if (isOldSchema && typeof targetFinish === 'string' && targetFinish.endsWith('T11:00')) {
+    if (prevVersion < 2 && typeof targetFinish === 'string' && targetFinish.endsWith('T11:00')) {
       targetFinish = targetFinish.replace(/T11:00$/, 'T17:00');
+    }
+
+    // Migrate old default cooling duration (20m -> 60m) from v1/v2
+    const mergedSteps =
+      Array.isArray(parsed.steps) && parsed.steps.length > 0 ? structuredClone(parsed.steps) : fallback.steps;
+    if (prevVersion < 3) {
+      const cool = mergedSteps.find((s) => s.id === 'cooling');
+      if (cool && cool.baseMinutes === 20) {
+        cool.baseMinutes = 60;
+      }
     }
 
     return {
@@ -46,7 +57,7 @@ function loadInitialState() {
       flavors: Array.isArray(parsed.flavors) && parsed.flavors.length > 0 ? parsed.flavors : fallback.flavors,
       equipment: mergedEquipment,
       fermentation: { ...fallback.fermentation, ...(parsed.fermentation || {}) },
-      steps: Array.isArray(parsed.steps) && parsed.steps.length > 0 ? parsed.steps : fallback.steps,
+      steps: mergedSteps,
       ui: { ...fallback.ui, ...(parsed.ui || {}) },
     };
   } catch {
