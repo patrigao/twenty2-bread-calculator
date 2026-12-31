@@ -1325,7 +1325,7 @@ function renderPreferencesSummaryCard(state) {
       title: 'Late Pickups (After 5:00 PM)',
       detail:
         equipment.poolLatePickupsAfter5pm !== false
-          ? 'Prioritizes minimizing extra buffer breads: late pickups bake after 5:00 PM in their own wave whenever doing so adds zero extra trays/buffer (including delaying full Original trays); otherwise they pool with the 5:00 PM batch to avoid extra breads.'
+          ? 'Prioritizes minimizing extra buffer breads & total trays: carves out full trays for late pickups to bake after 5:00 PM (delaying full Original trays too) and spills any partial-tray remainder into the 5:00 PM trays so zero extra breads are baked.'
           : 'Always scheduled as separate late pickup waves after 5:00 PM.',
     },
     {

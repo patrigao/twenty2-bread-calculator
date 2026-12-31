@@ -316,7 +316,7 @@
       const sevenPmOrigBake = sched2218.steps.find((s) => s.id.startsWith('baking_orig_') && s.pickupBadge.includes('7:00'));
       assert('22 @ 5pm + 18 @ 7pm -> +2 buffer (same as pooled), 7pm bakes AFTER 5pm with 1×9 fresh Original!', ing2218.bufferBreads === 2 && sched2218.multiPickup && sevenPmOrigBake && sevenPmOrigBake.startMs >= fivePmMs);
 
-      // 8e: 5:00 PM (36 Flavored) + 6:00 PM (4 Original) -> separate would add +5 buffer vs pooled +2, so pools into 5:00 PM!
+      // 8e: 5:00 PM (36 Flavored) + 6:00 PM (4 Original < 9 full tray) -> cannot fill a full tray for 6pm, so pools into 5pm (+2 buf)!
       const lateSmallOrigState = createDefaultState();
       lateSmallOrigState.boxes = [
         createBox({ id: 'sf1', name: 'F1', size: 6, pickupTime: '2026-12-31T17:00', items: { hojicha: 6 } }),
@@ -328,7 +328,30 @@
         createBox({ id: 'sl1', name: 'Late Small', size: 4, pickupTime: '2026-12-31T18:00', items: { original: 4 } }),
       ];
       const lateSmallIng = calculateIngredients(lateSmallOrigState);
-      assert('6:00 PM Original (4) + 5:00 PM Flavored (36) -> pools into 5pm (+2 buf instead of +5), no delay', lateSmallIng.activePickups.length === 1 && lateSmallIng.bufferBreads === 2 && !lateSmallIng.trayPlan.splitWaves);
+      assert('6:00 PM Original (4 < 9) + 5:00 PM Flavored (36) -> pools into 5pm (+2 buf instead of +5), no delay', lateSmallIng.activePickups.length === 1 && lateSmallIng.bufferBreads === 2 && !lateSmallIng.trayPlan.splitWaves);
+
+      // 8f: Today's exact drop! 26 @ 5:00 PM (15 Flav + 11 Orig) + 14 @ 7:00 PM (14 Flav):
+      // Zero-extra-bread tray spillover keeps EXACT 4 trays (2×12 + 2×9 = 42, +2 buf):
+      //   - 5:00 PM wave: 2×9 flavored (15 + 2 spillover + 1 orig) + 1×12 fresh Original (11 + 1 buf)!
+      //   - 7:00 PM wave: 1×12 (12 of Fifi's 14 breads) bakes AFTER 5:00 PM!
+      const spillState = createDefaultState();
+      spillState.boxes = [
+        createBox({ id: 'sp1', name: 'Fifi 1', size: 4, pickupTime: '2026-12-31T19:00', items: { cookie_butter: 1, hojicha: 2, ube: 1 } }),
+        createBox({ id: 'sp2', name: 'Fifi 2', size: 4, pickupTime: '2026-12-31T19:00', items: { cookie_butter: 1, hojicha: 2, ube: 1 } }),
+        createBox({ id: 'sp3', name: 'Fifi 3', size: 6, pickupTime: '2026-12-31T19:00', items: { hojicha: 3, ube: 3 } }),
+        createBox({ id: 'sp4', name: 'Chris', size: 4, pickupTime: '2026-12-31T17:00', items: { hojicha: 2, milk_cream: 2 } }),
+        createBox({ id: 'sp5', name: 'Martina', size: 4, pickupTime: '2026-12-31T17:00', items: { hojicha: 1, milk_cream: 2, original: 1 } }),
+        createBox({ id: 'sp6', name: 'Tiffany', size: 6, pickupTime: '2026-12-31T17:00', items: { original: 6 } }),
+        createBox({ id: 'sp7', name: 'Sarah', size: 6, pickupTime: '2026-12-31T17:00', items: { cookie_butter: 1, hojicha: 2, original: 3 } }),
+        createBox({ id: 'sp8', name: 'Lily', size: 6, pickupTime: '2026-12-31T17:00', items: { cookie_butter: 1, hojicha: 2, milk_cream: 1, ube: 1, original: 1 } }),
+      ];
+      const spillIng = calculateIngredients(spillState);
+      const spillSched = calculateSchedule(spillState, spillIng);
+      const sevenPmBake = spillSched.steps.find((s) => s.track === 'oven' && s.pickupBadge && s.pickupBadge.includes('7:00'));
+      const fivePmOrigBake = spillSched.steps.find((s) => s.id.startsWith('baking_orig_') && s.pickupBadge && s.pickupBadge.includes('5:00'));
+      assert('Spillover (26 @ 5pm + 14 @ 7pm): exact 4 trays (2×12 + 2×9), +2 buf, 42 total baked', spillIng.trayPlan.trayCount === 4 && spillIng.bufferBreads === 2 && spillIng.totalBreads === 42 && spillIng.trayPlan.layoutLabel === '2×12 + 2×9', JSON.stringify({ tr: spillIng.trayPlan.layoutLabel, buf: spillIng.bufferBreads, tot: spillIng.totalBreads }));
+      assert('Spillover: 7:00 PM wave (1×12) bakes AFTER 5:00 PM!', spillSched.multiPickup && sevenPmBake && sevenPmBake.startMs >= fivePmMs && sevenPmBake.formulaNote.includes('1×12'), sevenPmBake ? `${formatPacificClock(sevenPmBake.startMs)} | ${sevenPmBake.formulaNote}` : 'missing');
+      assert('Spillover: 5:00 PM still keeps its 1×12 fresh Original tray right before 4:45 PM!', Boolean(fivePmOrigBake) && fivePmOrigBake.formulaNote.includes('1×12'));
     }
 
     // Test 9: Hotplate PDF 2-column order ticket parser (exact text from today's drop PDF!)

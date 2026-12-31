@@ -266,6 +266,7 @@ function pickBestPureOriginalTrays(trays, allowedSizes, budget) {
 /**
  * Plans trays across Wave 1 (Flavored — baked first to cool & fill) and Wave 2 (Fresh Original —
  * baked last right before packing), delaying Original ONLY for full pure-Original trays.
+ * Optional `fixedTrays` locks the exact tray multiset (used for zero-extra-bread spillover waves).
  */
 export function computeWaveTrayPlan(
   filledTarget,
@@ -274,12 +275,12 @@ export function computeWaveTrayPlan(
   autoFillTrays = true,
   bakeOriginalLast = true,
   bufferFlavorIsPlain = true,
-  maxDelayablePlain = null
+  fixedTrays = null
 ) {
   const allowedSizes = normalizeTraySizes(rawTraySizes);
   const targetTotal = filledTarget + plainTarget;
 
-  if (targetTotal <= 0) {
+  if (targetTotal <= 0 && (!fixedTrays || fixedTrays.length === 0)) {
     const empty = computeTrayPlan(0, allowedSizes, autoFillTrays);
     return {
       ...empty,
@@ -294,15 +295,28 @@ export function computeWaveTrayPlan(
     };
   }
 
-  const plan = computeTrayPlan(targetTotal, allowedSizes, autoFillTrays);
+  let plan;
+  if (Array.isArray(fixedTrays) && fixedTrays.length > 0) {
+    const sorted = [...fixedTrays].sort((a, b) => b - a);
+    const cap = sorted.reduce((a, b) => a + b, 0);
+    plan = {
+      allowedSizes,
+      autoFillTrays,
+      trayCount: sorted.length,
+      trays: sorted,
+      totalBakedBreads: cap,
+      targetBreads: targetTotal,
+      bufferBreads: Math.max(0, cap - targetTotal),
+      layoutLabel: formatTrayLayout(sorted),
+      allTraysFull: sorted.every((t) => allowedSizes.includes(t)),
+    };
+  } else {
+    plan = computeTrayPlan(targetTotal, allowedSizes, autoFillTrays);
+  }
   const effectivePlain = plainTarget + (bufferFlavorIsPlain ? plan.bufferBreads : 0);
   const effectiveFilled = filledTarget + (bufferFlavorIsPlain ? 0 : plan.bufferBreads);
-  const delayableBudget =
-    maxDelayablePlain === null || maxDelayablePlain === undefined
-      ? effectivePlain
-      : Math.min(effectivePlain, Math.max(0, maxDelayablePlain + (bufferFlavorIsPlain ? plan.bufferBreads : 0)));
 
-  if (!bakeOriginalLast || effectiveFilled <= 0 || delayableBudget <= 0) {
+  if (!bakeOriginalLast || effectiveFilled <= 0 || effectivePlain <= 0) {
     const isPlainOnly = effectiveFilled <= 0;
     return {
       ...plan,
@@ -320,7 +334,7 @@ export function computeWaveTrayPlan(
   const { originalTrays, flavoredTrays } = pickBestPureOriginalTrays(
     plan.trays,
     allowedSizes,
-    delayableBudget
+    effectivePlain
   );
 
   const splitWaves = originalTrays.length > 0 && flavoredTrays.length > 0;
@@ -436,17 +450,25 @@ export function resolvePickupSummary(pickup, flavors, equipment, bufferFlavor) {
   const allowOriginalDelay =
     equipment.bakeOriginalLast !== false && (!delayAt5pmOnly || waveIs5pmOrLater);
 
+  // Support zero-extra-bread tray spillover adjustments when a late wave carves out full trays
+  // and spills a few leftover breads onto the 5:00 PM wave without adding trays or buffer.
+  const spill = pickup.spillover || null;
+  const bakeTargetFilled = spill ? spill.bakeFilled : targetFilled;
+  const bakeTargetPlain = spill ? spill.bakePlain : targetPlainWithUnassigned;
+  const fixedTrays = spill ? spill.fixedTrays : null;
+
   const bufferFlavorIsPlain = bufferFlavor ? !bufferFlavor.needsFilling : true;
   const trayPlan = computeWaveTrayPlan(
-    targetFilled,
-    targetPlainWithUnassigned,
+    bakeTargetFilled,
+    bakeTargetPlain,
     equipment.traySizes,
     equipment.autoFillTrays !== false,
     allowOriginalDelay,
-    bufferFlavorIsPlain
+    bufferFlavorIsPlain,
+    fixedTrays
   );
 
-  // Effective baked counts including any tray buffer for this pickup
+  // Effective baked counts including any tray buffer for this pickup (for ingredient aggregation)
   const bakedByFlavor = { ...countsByFlavor };
   if (trayPlan.bufferBreads > 0 && bufferFlavor) {
     bakedByFlavor[bufferFlavor.id] = (bakedByFlavor[bufferFlavor.id] || 0) + trayPlan.bufferBreads;
@@ -462,6 +484,12 @@ export function resolvePickupSummary(pickup, flavors, equipment, bufferFlavor) {
     if (f.usesCreamBase) creamBreads += c;
   }
   const totalBreads = assignedBakedBreads + unassignedBreads;
+
+  // Wave bake-step counts (reflects actual breads baked in this wave when spillover is active)
+  const waveTotalBreads = spill ? trayPlan.totalBakedBreads : totalBreads;
+  const waveFilledBreads = spill
+    ? bakeTargetFilled + (!bufferFlavorIsPlain ? trayPlan.bufferBreads : 0)
+    : filledBreads;
 
   const suggested = suggestBoxes46(targetBreads);
   const effectiveFour = explicitBoxCapacity > 0 ? fourPacks : suggested.four;
@@ -487,11 +515,14 @@ export function resolvePickupSummary(pickup, flavors, equipment, bufferFlavor) {
     unassignedBreads,
     latePooledBoxes,
     waveIs5pmOrLater,
+    spillover: spill,
     targetBreads,
     targetFilled,
     targetPlain,
     bufferBreads: trayPlan.bufferBreads,
     totalBreads,
+    waveTotalBreads,
+    waveFilledBreads,
     filledBreads,
     creamBreads,
     plainBreads: totalBreads - filledBreads - unassignedBreads,
@@ -514,15 +545,32 @@ function getNormalizedPickups(state) {
     const allowedSizes = normalizeTraySizes(state.equipment?.traySizes);
     const autoFill = state.equipment?.autoFillTrays !== false;
 
-    const countBoxesBreads = (boxList) =>
-      boxList.reduce((sum, b) => {
+    const countBoxesBreakdown = (boxList) => {
+      const flavorById = new Map((state.flavors || []).map((f) => [f.id, f]));
+      let total = 0;
+      let filled = 0;
+      let plain = 0;
+      for (const b of boxList) {
         const sz = Number(b.size) === 4 ? 4 : 6;
-        const assigned = Object.values(b.items || {}).reduce(
-          (s, q) => s + Math.max(0, Math.floor(Number(q) || 0)),
-          0
-        );
-        return sum + Math.max(sz, assigned);
-      }, 0);
+        let assigned = 0;
+        let bFilled = 0;
+        let bPlain = 0;
+        for (const [fid, rawQ] of Object.entries(b.items || {})) {
+          const q = Math.max(0, Math.floor(Number(rawQ) || 0));
+          if (q <= 0) continue;
+          assigned += q;
+          const fl = flavorById.get(fid);
+          if (fl?.needsFilling) bFilled += q;
+          else bPlain += q;
+        }
+        const unassigned = Math.max(0, sz - assigned);
+        total += Math.max(sz, assigned);
+        filled += bFilled;
+        plain += bPlain + unassigned;
+      }
+      return { total, filled, plain };
+    };
+    const countBoxesBreads = (boxList) => countBoxesBreakdown(boxList).total;
 
     const byDate = new Map();
     for (const box of state.boxes) {
@@ -537,6 +585,7 @@ function getNormalizedPickups(state) {
     }
 
     const groups = new Map();
+    const spilloverMetaByKey = new Map();
     const addToGroup = (timeKey, box) => {
       if (!groups.has(timeKey)) groups.set(timeKey, []);
       groups.get(timeKey).push(box);
@@ -567,8 +616,10 @@ function getNormalizedPickups(state) {
       const allLateBoxes = lateEntries.map((e) => e.box);
 
       // Strict minimum trays & buffer if all >= 5:00 PM orders were pooled together
+      const fivePmStats = countBoxesBreakdown(fivePmBoxes);
+      const lateStats = countBoxesBreakdown(allLateBoxes);
       const pooledAllPlan = computeTrayPlan(
-        countBoxesBreads([...fivePmBoxes, ...allLateBoxes]),
+        fivePmStats.total + lateStats.total,
         allowedSizes,
         autoFill
       );
@@ -577,7 +628,7 @@ function getNormalizedPickups(state) {
       let t1Trays = 0;
       let t1Buffer = 0;
       if (fivePmBoxes.length > 0) {
-        const p5 = computeTrayPlan(countBoxesBreads(fivePmBoxes), allowedSizes, autoFill);
+        const p5 = computeTrayPlan(fivePmStats.total, allowedSizes, autoFill);
         t1Trays += p5.trayCount;
         t1Buffer += p5.bufferBreads;
       }
@@ -597,8 +648,8 @@ function getNormalizedPickups(state) {
 
       // Tier 2: Keep 5:00 PM separate AND pool all > 5:00 PM late orders into earliest late time (still after 5:00 PM!)
       if (fivePmBoxes.length > 0 && lateTimeKeys.length >= 2) {
-        const p5 = computeTrayPlan(countBoxesBreads(fivePmBoxes), allowedSizes, autoFill);
-        const pLateAll = computeTrayPlan(countBoxesBreads(allLateBoxes), allowedSizes, autoFill);
+        const p5 = computeTrayPlan(fivePmStats.total, allowedSizes, autoFill);
+        const pLateAll = computeTrayPlan(lateStats.total, allowedSizes, autoFill);
         if (
           p5.trayCount + pLateAll.trayCount <= pooledAllPlan.trayCount &&
           p5.bufferBreads + pLateAll.bufferBreads <= pooledAllPlan.bufferBreads
@@ -610,7 +661,49 @@ function getNormalizedPickups(state) {
         }
       }
 
-      // Tier 3: Separating late orders would force extra buffer breads or extra trays -> pool into 5:00 PM (or earliest late time)
+      // Tier 2.5 (Zero-Extra-Bread Tray Spillover):
+      // Carve out as many full trays as possible from pooledAllPlan.trays for late pickups (sum <= lateTotal),
+      // so those full trays bake AFTER 5:00 PM with ZERO extra trays and ZERO extra buffer breads,
+      // while the remaining leftover late breads spill onto the 5:00 PM trays!
+      if (fivePmBoxes.length > 0 && pooledAllPlan.trays.length >= 2) {
+        const { originalTrays: lateTrays, flavoredTrays: fivePmTrays } = pickBestPureOriginalTrays(
+          pooledAllPlan.trays,
+          allowedSizes,
+          lateStats.total
+        );
+        const lateTrayCap = lateTrays.reduce((a, b) => a + b, 0);
+        if (lateTrays.length > 0 && fivePmTrays.length > 0 && lateTrayCap > 0) {
+          const spilloverTotal = lateStats.total - lateTrayCap;
+          // Prefer spilling flavored late breads to the earlier 5:00 PM wave so late Original stays as fresh as possible
+          const spilloverFilled = Math.min(lateStats.filled, spilloverTotal);
+          const spilloverPlain = spilloverTotal - spilloverFilled;
+
+          const fivePmKey = `${dateKey}T17:00`;
+          const earliestLateKey = lateTimeKeys[0];
+          for (const b of fivePmBoxes) addToGroup(fivePmKey, b);
+          for (const b of allLateBoxes) addToGroup(earliestLateKey, b);
+
+          spilloverMetaByKey.set(fivePmKey, {
+            role: 'receiver',
+            fixedTrays: fivePmTrays,
+            bakeFilled: fivePmStats.filled + spilloverFilled,
+            bakePlain: fivePmStats.plain + spilloverPlain,
+            spilloverCount: spilloverTotal,
+            peerTimeKey: earliestLateKey,
+          });
+          spilloverMetaByKey.set(earliestLateKey, {
+            role: 'donor',
+            fixedTrays: lateTrays,
+            bakeFilled: lateStats.filled - spilloverFilled,
+            bakePlain: lateStats.plain - spilloverPlain,
+            spilloverCount: spilloverTotal,
+            peerTimeKey: fivePmKey,
+          });
+          continue;
+        }
+      }
+
+      // Tier 3: Late orders are smaller than a single full tray (< min tray size) -> pool into 5:00 PM (or earliest late time)
       const targetKey = fivePmBoxes.length > 0 ? `${dateKey}T17:00` : lateTimeKeys[0];
       for (const b of fivePmBoxes) addToGroup(targetKey, b);
       for (const b of allLateBoxes) addToGroup(targetKey, b);
@@ -619,6 +712,7 @@ function getNormalizedPickups(state) {
     return Array.from(groups.entries())
       .map(([timeKey, boxes], idx) => {
         const ms = parseLocalDateTime(timeKey).getTime();
+        const spillover = spilloverMetaByKey.get(timeKey) || null;
         const laterCount = boxes.filter(
           (b) => getMinutesFromTimePart(b.pickupTime || timeKey) > getMinutesFromTimePart(timeKey)
         ).length;
@@ -636,6 +730,7 @@ function getNormalizedPickups(state) {
           boxCounts: { four: 0, six: 0 },
           batchCounts: {},
           boxes,
+          spillover,
         };
       })
       .sort((a, b) => parseLocalDateTime(a.finishTime).getTime() - parseLocalDateTime(b.finishTime).getTime());
@@ -1759,9 +1854,11 @@ function calculateMultiPickupSchedule(state, ingredientSummary, traysPerOvenLoad
 
   // 1. Pre-compute per-pickup step durations & desired bake deadlines
   const pickupPlans = activePickups.map((p, idx) => {
+    const pTotal = p.waveTotalBreads ?? p.totalBreads;
+    const pFilled = p.waveFilledBreads ?? p.filledBreads;
     const pCtx = {
-      totalBreads: p.totalBreads,
-      filledBreads: p.filledBreads,
+      totalBreads: pTotal,
+      filledBreads: pFilled,
       creamBreads: p.creamBreads,
       ovenRounds: Math.ceil(p.trayPlan.trayCount / traysPerOvenLoad),
       mixerBatches: 1,
@@ -1773,22 +1870,22 @@ function calculateMultiPickupSchedule(state, ingredientSummary, traysPerOvenLoad
 
     const packTotal = packDef?.enabled ? computeStepDuration(packDef, pCtx).duration : 0;
     const fillCalc =
-      fillDef?.enabled && p.filledBreads > 0
+      fillDef?.enabled && pFilled > 0
         ? computeStepDuration(fillDef, pCtx)
         : { duration: 0, formulaNote: '' };
     const fillMins = fillCalc.duration;
     const coolMins =
-      coolDef?.enabled && (p.filledBreads > 0 || equipment.bakeOriginalLast === false)
+      coolDef?.enabled && (pFilled > 0 || equipment.bakeOriginalLast === false)
         ? computeStepDuration(coolDef, pCtx).duration
         : 0;
 
     let packOrigMins = 0;
     let packFlavMins = 0;
     if (p.trayPlan.splitWaves) {
-      const origRatio = p.trayPlan.originalWaveBreads / Math.max(1, p.totalBreads);
+      const origRatio = p.trayPlan.originalWaveBreads / Math.max(1, pTotal);
       packOrigMins = packTotal > 0 ? Math.min(packTotal, Math.max(2, Math.round(packTotal * origRatio))) : 0;
       packFlavMins = Math.max(0, packTotal - packOrigMins);
-    } else if (p.filledBreads === 0) {
+    } else if (pFilled === 0) {
       packOrigMins = packTotal;
     } else {
       packFlavMins = packTotal;
@@ -1897,6 +1994,17 @@ function calculateMultiPickupSchedule(state, ingredientSummary, traysPerOvenLoad
       allBakeRounds.push(...rounds);
       flavoredBakeRounds.push(...rounds);
 
+      let flavBakeNote =
+        p.trayPlan.plainOnFlavoredWave > 0
+          ? `Includes ${p.trayPlan.plainOnFlavoredWave} Original sharing a tray with flavored breads (baked early so flavored cool).`
+          : `Flavored wave for ${pBadge} (${p.boxLabel}).`;
+      if (p.spillover?.role === 'receiver' && p.spillover.spilloverCount > 0) {
+        const peerClock = formatClock(parseLocalDateTime(p.spillover.peerTimeKey).getTime());
+        flavBakeNote = `Includes ${p.spillover.spilloverCount} spillover ${p.spillover.spilloverCount === 1 ? 'bread' : 'breads'} from ${peerClock} to keep trays full with zero extra buffer. ${flavBakeNote}`;
+      } else if (p.spillover?.role === 'donor' && p.spillover.spilloverCount > 0) {
+        flavBakeNote = `${p.trayPlan.flavoredWaveBreads} of ${p.targetBreads} late-pickup breads bake here after 5:00 PM (${p.spillover.spilloverCount} spilled into the 5:00 PM tray to avoid extra buffer).`;
+      }
+
       scheduled.push({
         ...bakeDef,
         id: sid,
@@ -1907,10 +2015,7 @@ function calculateMultiPickupSchedule(state, ingredientSummary, traysPerOvenLoad
         track: 'oven',
         duration: dur,
         formulaNote: `${pp.flavRounds} ${pp.flavRounds === 1 ? 'round' : 'rounds'} × ${roundMins}m (${p.trayPlan.flavoredLayoutLabel} · ${p.trayPlan.flavoredWaveBreads} breads)`,
-        notes:
-          p.trayPlan.plainOnFlavoredWave > 0
-            ? `Includes ${p.trayPlan.plainOnFlavoredWave} Original sharing a tray with flavored breads (baked early so flavored cool).`
-            : `Flavored wave for ${pBadge} (${p.boxLabel}).`,
+        notes: flavBakeNote,
         startMs: pp.flavSlot.startMs,
         endMs: pp.flavSlot.endMs,
         isParallel: false,
