@@ -13,6 +13,12 @@ function loadInitialState() {
     if (!parsed || parsed.schemaVersion !== SCHEMA_VERSION) return fallback;
 
     // Shallow-safe merge so any newly added keys still get defaults
+    const mergedEquipment = { ...fallback.equipment, ...(parsed.equipment || {}) };
+    if (!Array.isArray(mergedEquipment.traySizes) || mergedEquipment.traySizes.length === 0) {
+      mergedEquipment.traySizes = [...fallback.equipment.traySizes];
+    }
+    delete mergedEquipment.traySize;
+
     return {
       ...fallback,
       ...parsed,
@@ -25,7 +31,7 @@ function loadInitialState() {
           : fallback.doughRecipe.ingredients,
       },
       flavors: Array.isArray(parsed.flavors) && parsed.flavors.length > 0 ? parsed.flavors : fallback.flavors,
-      equipment: { ...fallback.equipment, ...(parsed.equipment || {}) },
+      equipment: mergedEquipment,
       fermentation: { ...fallback.fermentation, ...(parsed.fermentation || {}) },
       steps: Array.isArray(parsed.steps) && parsed.steps.length > 0 ? parsed.steps : fallback.steps,
       ui: { ...fallback.ui, ...(parsed.ui || {}) },

@@ -516,6 +516,60 @@ textarea {
   background: #fbe3c4;
 }
 
+.buffer-banner {
+  margin-bottom: 12px;
+  padding: 10px 14px;
+  border-radius: var(--radius-md);
+  background: var(--warning-soft);
+  border: 1px solid #f0cca0;
+  color: #7c400c;
+  font-size: 13px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.buffer-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 7px;
+  border-radius: 6px;
+  font-size: 11px;
+  font-weight: 700;
+  font-family: var(--font-mono);
+  background: var(--warning-soft);
+  border: 1px solid #ecc696;
+  color: #8f4a0d;
+}
+
+.tray-pill-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 5px 10px;
+  border-radius: 7px;
+  border: 1px solid var(--border-strong);
+  background: var(--surface);
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink-secondary);
+  cursor: pointer;
+  transition: all 0.14s ease;
+}
+
+.tray-pill-toggle:hover {
+  background: var(--bg-subtle);
+  color: var(--ink);
+}
+
+.tray-pill-toggle.is-active {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+  color: #8b4d12;
+}
+
 .stepper {
   display: flex;
   align-items: center;

@@ -19,15 +19,25 @@ export function buildBakeSheetText(state, ing, schedule) {
 
   lines.push(`TWENTY2 SALT BREAD BAKE SHEET`);
   lines.push(`Target Finish: ${finishStr}`);
-  lines.push(`Total Batch: ${ing.totalBreads} breads (${ing.filledBreads} filled, ${ing.plainBreads} plain)`);
+  if (ing.bufferBreads > 0) {
+    lines.push(
+      `Total Batch: ${ing.totalBreads} baked (${ing.targetBreads} target + ${ing.bufferBreads} ${ing.bufferFlavorName} buffer · ${ing.filledBreads} filled, ${ing.plainBreads} plain)`
+    );
+  } else {
+    lines.push(`Total Batch: ${ing.totalBreads} breads (${ing.filledBreads} filled, ${ing.plainBreads} plain)`);
+  }
   lines.push(
-    `Flavors: ${ing.activeFlavors.map((f) => `${f.name} ×${f.count}`).join(', ') || 'None'}`
+    `Flavors: ${
+      ing.activeFlavors
+        .map((f) => `${f.name} ×${f.count}${f.bufferCount > 0 ? ` (+${f.bufferCount} buf)` : ''}`)
+        .join(', ') || 'None'
+    }`
   );
   lines.push(
     `Fermentation: ${state.fermentation.mode === 'overnight' ? 'Overnight' : 'Same-Day'} · ${state.fermentation.yeastPercent}% yeast · ${state.fermentation.ambientTempF}°F`
   );
   lines.push(
-    `Oven: ${schedule.traysNeeded} trays (${state.equipment.traySize}/tray, ${schedule.ovenRounds} oven rounds)`
+    `Oven & Trays: ${schedule.traysNeeded} trays (${ing.trayPlan.layoutLabel}) · ${schedule.ovenRounds} oven ${schedule.ovenRounds === 1 ? 'round' : 'rounds'}`
   );
   lines.push('');
 
@@ -37,10 +47,11 @@ export function buildBakeSheetText(state, ing, schedule) {
     const end = formatDateTimeShort(s.endMs, schedule.targetFinishMs);
     const parallelTag = s.isParallel ? ` [PARALLEL · ${s.anchorLabel}]` : '';
     lines.push(`[ ] ${start} - ${end} (${formatDuration(s.duration)})  ${s.name}${parallelTag}`);
-    if (s.id === 'baking' && schedule.bakeRounds.length > 1) {
+    if (s.id === 'baking' && schedule.bakeRounds.length > 0) {
       for (const rd of schedule.bakeRounds) {
+        const detail = rd.trays.length > 1 ? `${rd.trayBreakdown} = ${rd.breads}` : `${rd.breads}`;
         lines.push(
-          `      • ${rd.label} (${rd.breads} breads): ${formatDateTimeShort(rd.startMs, schedule.targetFinishMs)} - ${formatDateTimeShort(rd.endMs, schedule.targetFinishMs)}`
+          `      • ${rd.label} (${detail} breads): ${formatDateTimeShort(rd.startMs, schedule.targetFinishMs)} - ${formatDateTimeShort(rd.endMs, schedule.targetFinishMs)}`
         );
       }
     }

@@ -155,11 +155,13 @@ export const DEFAULT_FLAVORS = [
 ];
 
 export const DEFAULT_EQUIPMENT = {
-  traySize: 12,          // 9 or 12 (or any custom number)
-  traysPerOvenLoad: 1,   // how many trays bake simultaneously
-  mixerMaxBreads: 0,     // 0 = no split (single mixer batch); >0 splits dough & scales mixing
-  referenceTempF: 73,    // baseline ambient temperature for the 2.5h final proof
-  bakeTempF: 400,        // informational oven temp shown in schedule
+  traySizes: [9, 12],        // allowed full-tray sizes (optimizer prefers fewer trays, then smallest buffer)
+  autoFillTrays: true,       // buffer extra breads so every tray is completely full
+  bufferFlavorId: 'original',// which flavor receives any extra buffer breads
+  traysPerOvenLoad: 1,       // how many trays bake simultaneously
+  mixerMaxBreads: 0,         // 0 = no split (single mixer batch); >0 splits dough & scales mixing
+  referenceTempF: 73,        // baseline ambient temperature for the 2.5h final proof
+  bakeTempF: 400,            // informational oven temp shown in schedule
 };
 
 export const DEFAULT_FERMENTATION = {

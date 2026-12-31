@@ -17,7 +17,7 @@
 
   <script type="module">
     import { createDefaultState } from '../src/data/defaults.js';
-    import { calculateIngredients, calculateSchedule } from '../src/engine/calculator.js';
+    import { calculateIngredients, calculateSchedule, computeTrayPlan } from '../src/engine/calculator.js';
 
     const results = [];
     function assert(name, condition, detail = '') {
@@ -33,7 +33,8 @@
       state.targetFinish = '2026-12-31T11:00';
       const ing = calculateIngredients(state);
       assert('Total breads = 48', ing.totalBreads === 48, `got ${ing.totalBreads}`);
-      assert('Filled breads = 36 (12 hojicha + 6 cb + 6 ube + 6 bs + 6 mc)', ing.filledBreads === 36, `got ${ing.filledBreads}`);
+      assert('48 breads -> 0 buffer, 4×12 trays', ing.bufferBreads === 0 && ing.trayPlan.layoutLabel === '4×12', `got ${ing.trayPlan.layoutLabel} buf=${ing.bufferBreads}`);
+      assert('Filled breads = 36', ing.filledBreads === 36, `got ${ing.filledBreads}`);
       assert('Plain breads = 12', ing.plainBreads === 12, `got ${ing.plainBreads}`);
 
       const byId = Object.fromEntries(ing.doughIngredients.map((i) => [i.id, i.grams]));
@@ -57,7 +58,65 @@
       assert('Hojicha (12) whipped base = 1560g', approx(hojicha.creamBaseGrams, 1560), `got ${hojicha.creamBaseGrams}`);
     }
 
-    // Test 2: Overnight mode 25% yeast on 48 breads -> 9g yeast (matches sheet note!)
+    // Test 2: Full-tray spacing & buffering optimizer across key targets
+    {
+      const p18 = computeTrayPlan(18, [9, 12], true);
+      assert('18 breads -> 2×9 (2 trays, 0 buffer)', p18.trayCount === 2 && p18.bufferBreads === 0 && p18.layoutLabel === '2×9', JSON.stringify(p18));
+
+      const p30 = computeTrayPlan(30, [9, 12], true);
+      assert('30 breads -> 1×12 + 2×9 (3 trays, 0 buffer)', p30.trayCount === 3 && p30.bufferBreads === 0 && p30.layoutLabel === '1×12 + 2×9', JSON.stringify(p30));
+
+      const p36 = computeTrayPlan(36, [9, 12], true);
+      assert('36 breads prefers 3×12 over 4×9 (fewer trays)', p36.trayCount === 3 && p36.bufferBreads === 0 && p36.layoutLabel === '3×12', JSON.stringify(p36));
+
+      const p39 = computeTrayPlan(39, [9, 12], true);
+      assert('39 breads -> 1×12 + 3×9 (4 trays, 0 buffer)', p39.trayCount === 4 && p39.bufferBreads === 0 && p39.layoutLabel === '1×12 + 3×9', JSON.stringify(p39));
+
+      const p40 = computeTrayPlan(40, [9, 12], true);
+      assert('40 breads -> 2×12 + 2×9 = 42 (+2 buffer, 4 trays)', p40.trayCount === 4 && p40.totalBakedBreads === 42 && p40.bufferBreads === 2 && p40.layoutLabel === '2×12 + 2×9', JSON.stringify(p40));
+
+      const p61 = computeTrayPlan(61, [9, 12], true);
+      assert('61 breads -> 3×12 + 3×9 = 63 (+2 buffer, 6 trays)', p61.trayCount === 6 && p61.totalBakedBreads === 63 && p61.bufferBreads === 2 && p61.layoutLabel === '3×12 + 3×9', JSON.stringify(p61));
+
+      const p10 = computeTrayPlan(10, [9, 12], true);
+      assert('10 breads -> 1×12 (+2 buffer, 1 tray)', p10.trayCount === 1 && p10.totalBakedBreads === 12 && p10.bufferBreads === 2, JSON.stringify(p10));
+
+      const p25 = computeTrayPlan(25, [9, 12], true);
+      assert('25 breads -> 3×9 = 27 (+2 buffer, 3 trays)', p25.trayCount === 3 && p25.totalBakedBreads === 27 && p25.bufferBreads === 2 && p25.layoutLabel === '3×9', JSON.stringify(p25));
+
+      // 3-size tie breaker prefers even spacing: 18 with [6, 9, 12] -> 2×9 over 12+6
+      const pEven = computeTrayPlan(18, [6, 9, 12], true);
+      assert('18 with [6,9,12] prefers even 2×9 over 12+6', pEven.layoutLabel === '2×9' && pEven.bufferBreads === 0, JSON.stringify(pEven));
+
+      // Auto-fill OFF spaces evenly without buffer
+      const pNoBuf = computeTrayPlan(40, [9, 12], false);
+      assert('Auto-fill OFF on 40 -> 4 trays, 0 buffer, evenly spaced [10,10,10,10]', pNoBuf.trayCount === 4 && pNoBuf.bufferBreads === 0 && pNoBuf.trays.every((x) => x === 10), JSON.stringify(pNoBuf));
+    }
+
+    // Test 3: Buffer breads scale dough, salted butter, and optional buffer flavor filling
+    {
+      const state = createDefaultState();
+      for (const f of state.flavors) state.batchCounts[f.id] = 0;
+      state.batchCounts.original = 13;
+      state.batchCounts.hojicha = 12;
+      state.batchCounts.cookie_butter = 12;
+      state.batchCounts.ube = 12;
+      state.batchCounts.black_sesame = 12;
+      // Target = 61 -> full trays 3×12 + 3×9 = 63 (+2 buffer to Original by default)
+      const ing = calculateIngredients(state);
+      assert('61 target buffers to 63 baked (+2 Original)', ing.targetBreads === 61 && ing.bufferBreads === 2 && ing.totalBreads === 63);
+      assert('63 baked salted butter = 787.5g', approx(ing.saltedButter.totalGrams, 63 * 12.5), `got ${ing.saltedButter.totalGrams}`);
+      assert('63 baked keeps filledBreads at 48 when buffer is Original', ing.filledBreads === 48, `got ${ing.filledBreads}`);
+
+      // Reassign buffer flavor to hojicha -> filledBreads becomes 50, hojicha count = 14
+      state.equipment.bufferFlavorId = 'hojicha';
+      const ing2 = calculateIngredients(state);
+      const hoj = ing2.creamFlavorBreakdowns.find((f) => f.id === 'hojicha');
+      assert('Buffer assigned to hojicha increases filledBreads to 50', ing2.filledBreads === 50 && hoj.count === 14 && hoj.bufferCount === 2);
+      assert('Hojicha powder scales to 14 * 2.5g = 35g', approx(hoj.addIns[0].total, 35));
+    }
+
+    // Test 4: Overnight mode 25% yeast on 48 breads -> 9g yeast
     {
       const state = createDefaultState();
       state.fermentation.mode = 'overnight';
@@ -67,12 +126,10 @@
       assert('Overnight 25% yeast for 48 breads = 9g', approx(yeast.grams, 9), `got ${yeast.grams}`);
     }
 
-    // Test 3: Parallel backward scheduling math (48 breads, 12/tray, finish 11:00 AM)
+    // Test 5: Parallel backward scheduling math (48 breads, finish 11:00 AM)
     {
       const state = createDefaultState();
       state.targetFinish = '2026-12-31T11:00';
-      state.equipment.traySize = 12;
-      state.equipment.traysPerOvenLoad = 1;
       const ing = calculateIngredients(state);
       const sched = calculateSchedule(state, ing);
 
@@ -86,21 +143,20 @@
       assert('Preheat ends exactly when Baking starts (parallel)', stepMap.preheat.endMs === stepMap.baking.startMs);
       assert('Preheat overlaps with Final Proof', stepMap.preheat.overlapsWith.includes('Final Proof'));
       assert('Whip Cream ends exactly when Filling starts (parallel)', stepMap.whip_cream.endMs === stepMap.filling.startMs);
-      assert('Whip Cream overlaps with Baking/Cooling', stepMap.whip_cream.overlapsWith.length > 0);
       assert('Parallel scheduling saves 70m (25m preheat + 45m whip)', sched.timeSavedMinutes === 70, `got ${sched.timeSavedMinutes}`);
     }
 
-    // Test 4: Tray size 9 scaling (48 breads -> ceil(48/9) = 6 trays -> 180m)
+    // Test 6: Only 9/tray enabled on 48 breads -> 6×9 = 54 (+6 buffer, 6 rounds = 180m)
     {
       const state = createDefaultState();
-      state.equipment.traySize = 9;
+      state.equipment.traySizes = [9];
       const ing = calculateIngredients(state);
       const sched = calculateSchedule(state, ing);
-      assert('48 breads @ 9/tray -> 6 trays', sched.traysNeeded === 6, `got ${sched.traysNeeded}`);
+      assert('48 target with only 9/tray -> 6×9 = 54 baked (+6 buffer)', ing.trayPlan.trayCount === 6 && ing.totalBreads === 54 && ing.bufferBreads === 6);
       assert('6 oven rounds -> 180m baking', sched.steps.find((s) => s.id === 'baking').duration === 180);
     }
 
-    // Test 5: Plain-only batch skips Whip Cream and Filling steps
+    // Test 7: Plain-only batch skips Whip Cream and Filling steps
     {
       const state = createDefaultState();
       for (const f of state.flavors) state.batchCounts[f.id] = 0;

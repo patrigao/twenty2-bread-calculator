@@ -41,7 +41,7 @@ const TRACK_LABELS = {
 
 export function renderPlannerView(state, ing, schedule, uiLocal) {
   return `
-    ${renderControlsCard(state, schedule)}
+    ${renderControlsCard(state, ing, schedule)}
     ${renderFlavorSelectorCard(state, ing, schedule)}
     ${
       ing.totalBreads <= 0
@@ -57,9 +57,19 @@ export function renderPlannerView(state, ing, schedule, uiLocal) {
   `;
 }
 
-function renderControlsCard(state, schedule) {
+function renderControlsCard(state, ing, schedule) {
   const { fermentation, equipment, targetFinish } = state;
   const isOvernight = fermentation.mode === 'overnight';
+  const activeSizes = Array.isArray(equipment.traySizes) ? equipment.traySizes : [9, 12];
+  const displaySizes = Array.from(new Set([9, 12, ...activeSizes])).sort((a, b) => a - b);
+  const autoFill = equipment.autoFillTrays !== false;
+  const tp = ing.trayPlan;
+
+  const traySummaryText = schedule.empty
+    ? 'Select breads to optimize tray spacing'
+    : tp.bufferBreads > 0
+    ? `${tp.trayCount} full ${tp.trayCount === 1 ? 'tray' : 'trays'} (${tp.layoutLabel}) · +${tp.bufferBreads} buffer → ${tp.totalBakedBreads} baked`
+    : `${tp.trayCount} ${tp.allTraysFull ? 'full ' : ''}${tp.trayCount === 1 ? 'tray' : 'trays'} (${tp.layoutLabel}) · ${schedule.ovenRounds} oven ${schedule.ovenRounds === 1 ? 'round' : 'rounds'}`;
 
   return `
     <section class="card no-print">
@@ -117,20 +127,30 @@ function renderControlsCard(state, schedule) {
         </div>
 
         <div class="control-group">
-          <span class="control-label">Oven &amp; Tray Capacity</span>
-          <div class="inline-fields">
-            <div class="segmented" role="group" aria-label="Breads per tray">
-              <button class="seg-btn ${equipment.traySize === 9 ? 'is-active' : ''}" data-action="set-tray-size" data-size="9">9 / tray</button>
-              <button class="seg-btn ${equipment.traySize === 12 ? 'is-active' : ''}" data-action="set-tray-size" data-size="12">12 / tray</button>
-            </div>
+          <span class="control-label">Oven &amp; Full-Tray Spacing</span>
+          <div class="inline-fields" style="margin-top:0;">
+            ${displaySizes
+              .map((sz) => {
+                const isOn = activeSizes.includes(sz);
+                return `<button
+                  class="tray-pill-toggle ${isOn ? 'is-active' : ''}"
+                  data-action="toggle-tray-size"
+                  data-size="${sz}"
+                  aria-pressed="${isOn}"
+                  title="Allow ${sz}-bread trays in spacing optimization"
+                >${isOn ? '✓ ' : ''}${sz}/tray</button>`;
+              })
+              .join('')}
             <label class="mini-field" title="How many trays bake at the same time in your oven">
               Trays/load
               <input type="number" min="1" max="8" step="1" data-action="set-equip-field" data-field="traysPerOvenLoad" value="${equipment.traysPerOvenLoad}" />
             </label>
           </div>
-          <span class="field-help">
-            ${schedule.empty ? 'Select breads to calculate trays' : `${schedule.traysNeeded} ${schedule.traysNeeded === 1 ? 'tray' : 'trays'} · ${schedule.ovenRounds} oven ${schedule.ovenRounds === 1 ? 'round' : 'rounds'}`}
-          </span>
+          <label class="checkbox-pill" title="Automatically buffer extra breads so every tray is completely full while minimizing total trays">
+            <input type="checkbox" data-action="toggle-auto-fill-trays" ${autoFill ? 'checked' : ''} />
+            Buffer to full trays (fewest trays, no partial trays)
+          </label>
+          <span class="field-help">${escapeHtml(traySummaryText)}</span>
         </div>
       </div>
     </section>
@@ -139,16 +159,18 @@ function renderControlsCard(state, schedule) {
 
 function renderFlavorSelectorCard(state, ing, schedule) {
   const boxesOfSix = (ing.totalBreads / 6).toFixed(ing.totalBreads % 6 === 0 ? 0 : 1);
+  const tp = ing.trayPlan;
 
   const cardsHtml = state.flavors
     .map((f) => {
       const count = Math.max(0, Math.floor(Number(state.batchCounts[f.id]) || 0));
+      const bufferForThis = ing.bufferBreads > 0 && ing.bufferFlavorId === f.id ? ing.bufferBreads : 0;
       const nonOpt = f.ingredients.filter((i) => !i.optional);
       const isUnconfigured = f.needsFilling && nonOpt.every((i) => (Number(i.gramsPerBread) || 0) <= 0);
       const tagLabel = !f.needsFilling ? 'Plain' : f.usesCreamBase ? 'Whipped Cream' : 'Specialty';
 
       return `
-        <div class="flavor-card ${count > 0 ? 'is-selected' : ''}">
+        <div class="flavor-card ${count > 0 || bufferForThis > 0 ? 'is-selected' : ''}">
           <div class="flavor-card-top">
             <div>
               <div class="flavor-name-row">
@@ -157,11 +179,18 @@ function renderFlavorSelectorCard(state, ing, schedule) {
               </div>
               <span class="flavor-tag">${tagLabel}</span>
             </div>
-            ${
-              isUnconfigured
-                ? `<button class="flavor-placeholder-link" data-action="jump-config-flavor" data-flavor-id="${escapeHtml(f.id)}" title="Configure per-bread ingredient amounts">Set amounts →</button>`
-                : ''
-            }
+            <div style="display:flex; align-items:center; gap:4px;">
+              ${
+                bufferForThis > 0
+                  ? `<span class="buffer-badge" title="Added automatically to fill trays">+${bufferForThis} buf</span>`
+                  : ''
+              }
+              ${
+                isUnconfigured
+                  ? `<button class="flavor-placeholder-link" data-action="jump-config-flavor" data-flavor-id="${escapeHtml(f.id)}" title="Configure per-bread ingredient amounts">Set amounts →</button>`
+                  : ''
+              }
+            </div>
           </div>
 
           <div class="stepper">
@@ -184,26 +213,52 @@ function renderFlavorSelectorCard(state, ing, schedule) {
     })
     .join('');
 
+  const bufferFlavorOptions = state.flavors
+    .map(
+      (f) =>
+        `<option value="${escapeHtml(f.id)}" ${f.id === ing.bufferFlavorId ? 'selected' : ''}>${escapeHtml(f.name)}</option>`
+    )
+    .join('');
+
+  const bufferBannerHtml =
+    ing.bufferBreads > 0
+      ? `<div class="buffer-banner">
+           <div>
+             <strong>Full-tray buffer active:</strong> Target <strong>${ing.targetBreads}</strong> + <strong>${ing.bufferBreads} buffer</strong> = <strong>${ing.totalBreads} total baked</strong> across <strong>${tp.trayCount} full trays (${escapeHtml(tp.layoutLabel)})</strong> — zero unfilled trays.
+           </div>
+           <label style="display:inline-flex; align-items:center; gap:6px; font-weight:600;" class="no-print">
+             Buffer flavor:
+             <select class="select input-sm" data-action="set-buffer-flavor">${bufferFlavorOptions}</select>
+           </label>
+         </div>`
+      : '';
+
   return `
     <section class="card">
       <div class="card-header">
         <div>
           <h2 class="card-title">Batch Size &amp; Flavor Mix</h2>
           <div class="batch-summary-pills" style="margin-top:6px;">
-            <span class="pill pill-accent">Total: ${ing.totalBreads} breads</span>
+            ${
+              ing.bufferBreads > 0
+                ? `<span class="pill">Target: ${ing.targetBreads}</span>
+                   <span class="pill pill-warn">+${ing.bufferBreads} buffer (${escapeHtml(ing.bufferFlavorName)})</span>
+                   <span class="pill pill-accent">Baked: ${ing.totalBreads} breads</span>`
+                : `<span class="pill pill-accent">Total: ${ing.totalBreads} breads</span>`
+            }
             <span class="pill pill-purple">Filled: ${ing.filledBreads} (${ing.creamBreads} cream)</span>
             <span class="pill">Plain: ${ing.plainBreads}</span>
             <span class="pill pill-green">${boxesOfSix} boxes of 6</span>
             ${
               !schedule.empty
-                ? `<span class="pill">${schedule.traysNeeded} ${schedule.traysNeeded === 1 ? 'tray' : 'trays'}</span>`
+                ? `<span class="pill">Trays: ${escapeHtml(tp.layoutLabel)} (${tp.trayCount})</span>`
                 : ''
             }
           </div>
         </div>
 
         <div class="preset-row no-print">
-          <span class="field-help" style="margin-right:2px;">Quick batch:</span>
+          <span class="field-help" style="margin-right:2px;">Quick target:</span>
           <button class="btn btn-secondary btn-xs" data-action="apply-preset" data-preset="18">18</button>
           <button class="btn btn-secondary btn-xs" data-action="apply-preset" data-preset="30">30</button>
           <button class="btn btn-secondary btn-xs" data-action="apply-preset" data-preset="48">48 (Drop)</button>
@@ -212,6 +267,7 @@ function renderFlavorSelectorCard(state, ing, schedule) {
         </div>
       </div>
 
+      ${bufferBannerHtml}
       <div class="flavor-grid">${cardsHtml}</div>
     </section>
   `;
@@ -243,10 +299,10 @@ function renderScheduleCard(state, ing, schedule) {
         step.id === 'baking' && schedule.bakeRounds.length > 0
           ? `<div class="bake-rounds-strip">
                ${schedule.bakeRounds
-                 .map(
-                   (rd) =>
-                     `<span class="round-chip">${escapeHtml(rd.label)} (${rd.breads}): ${formatClock(rd.startMs)}–${formatClock(rd.endMs)}</span>`
-                 )
+                 .map((rd) => {
+                   const detail = rd.trays.length > 1 ? `${rd.trayBreakdown}=${rd.breads}` : `${rd.breads}`;
+                   return `<span class="round-chip">${escapeHtml(rd.label)} (${detail}): ${formatClock(rd.startMs)}–${formatClock(rd.endMs)}</span>`;
+                 })
                  .join('')}
              </div>`
           : '';
@@ -305,7 +361,7 @@ function renderScheduleCard(state, ing, schedule) {
         <div class="kpi-card">
           <div class="kpi-label">Oven Bake Starts</div>
           <div class="kpi-value">${bakeStartLabel}</div>
-          <div class="kpi-sub">${schedule.ovenRounds} ${schedule.ovenRounds === 1 ? 'round' : 'rounds'} · ${state.equipment.bakeTempF}°F</div>
+          <div class="kpi-sub">${escapeHtml(ing.trayPlan.layoutLabel)} · ${schedule.ovenRounds} ${schedule.ovenRounds === 1 ? 'round' : 'rounds'} · ${state.equipment.bakeTempF}°F</div>
         </div>
         <div class="kpi-card">
           <div class="kpi-label">Target Finish</div>
@@ -513,7 +569,7 @@ function renderIngredientsCard(state, ing, uiLocal) {
                        <span class="flavor-dot" style="background:${escapeHtml(fb.accent)}"></span>
                        <span class="flavor-name">${escapeHtml(fb.name)}</span>
                      </div>
-                     <span class="pill">${fb.count} ${fb.count === 1 ? 'bread' : 'breads'}</span>
+                     <span class="pill">${fb.count} ${fb.count === 1 ? 'bread' : 'breads'}${fb.bufferCount > 0 ? ` (+${fb.bufferCount} buf)` : ''}</span>
                    </div>
                    <div class="flavor-breakdown-items">
                      <span class="ing-chip ing-chip-base">Whipped Base: <strong>${formatWeight(fb.creamBaseGrams, r)} g</strong></span>
@@ -604,7 +660,13 @@ function renderIngredientsCard(state, ing, uiLocal) {
             ${doughRowsHtml}
             <tr class="total-row">
               <td class="no-print"></td>
-              <td>Total Dough${viewPerMixer ? ` (per ${firstBatchCount}-bread bowl)` : ` (${ing.totalBreads} breads)`}</td>
+              <td>Total Dough${
+                viewPerMixer
+                  ? ` (per ${firstBatchCount}-bread bowl)`
+                  : ing.bufferBreads > 0
+                  ? ` (${ing.totalBreads} baked: ${ing.targetBreads} + ${ing.bufferBreads} buf)`
+                  : ` (${ing.totalBreads} breads)`
+              }</td>
               ${showBP ? '<td class="num">—</td>' : ''}
               <td class="num">${formatWeight(displayTotalDough, r)} g</td>
             </tr>
@@ -709,19 +771,35 @@ function renderStepsConfigCard(state) {
 
 function renderEquipmentConfigCard(state) {
   const { equipment, fermentation } = state;
+  const traySizesStr = (Array.isArray(equipment.traySizes) ? equipment.traySizes : [9, 12]).join(', ');
+  const bufferOptions = state.flavors
+    .map(
+      (f) =>
+        `<option value="${escapeHtml(f.id)}" ${f.id === (equipment.bufferFlavorId || 'original') ? 'selected' : ''}>${escapeHtml(f.name)}</option>`
+    )
+    .join('');
+
   return `
     <section class="card">
       <div class="card-header">
         <div>
           <h2 class="card-title">Equipment &amp; Fermentation Settings</h2>
-          <p class="card-subtitle">Configure oven tray capacity, mixer batch splitting, and proof temperature baseline.</p>
+          <p class="card-subtitle">Configure allowed full-tray sizes, buffer allocation, mixer batch splitting, and proof temperature baseline.</p>
         </div>
       </div>
       <div class="config-grid-2">
         <div class="field-card">
-          <label for="cfg-tray-size">Breads per Tray</label>
-          <input id="cfg-tray-size" type="number" class="input" min="1" max="48" step="1" data-action="set-equip-field" data-field="traySize" value="${equipment.traySize}" />
-          <span class="field-help">Typically 9 or 12 salt breads per sheet tray.</span>
+          <label for="cfg-tray-sizes">Allowed Full-Tray Sizes (comma-separated)</label>
+          <input id="cfg-tray-sizes" type="text" class="input" data-action="cfg-tray-sizes-list" value="${escapeHtml(traySizesStr)}" placeholder="9, 12" />
+          <span class="field-help">Optimizer minimizes total trays first, then minimizes buffer breads so every tray is full (e.g. 9, 12).</span>
+        </div>
+        <div class="field-card">
+          <label for="cfg-buffer-flavor">Buffer Bread Flavor &amp; Auto-Fill</label>
+          <select id="cfg-buffer-flavor" class="select" data-action="set-buffer-flavor">${bufferOptions}</select>
+          <label class="checkbox-pill" style="margin-top:4px;">
+            <input type="checkbox" data-action="toggle-auto-fill-trays" ${equipment.autoFillTrays !== false ? 'checked' : ''} />
+            Automatically buffer to full trays
+          </label>
         </div>
         <div class="field-card">
           <label for="cfg-trays-load">Trays Baked per Oven Load</label>

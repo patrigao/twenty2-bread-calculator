@@ -136,10 +136,18 @@ root.addEventListener('click', (e) => {
     return;
   }
 
-  if (action === 'set-tray-size') {
+  if (action === 'toggle-tray-size') {
     const size = Number(el.dataset.size);
     store.update((s) => {
-      s.equipment.traySize = size;
+      const current = Array.isArray(s.equipment.traySizes) ? [...s.equipment.traySizes] : [9, 12];
+      const exists = current.includes(size);
+      if (exists && current.length <= 1) {
+        showToast('At least one tray size must stay enabled.');
+        return;
+      }
+      s.equipment.traySizes = exists
+        ? current.filter((n) => n !== size)
+        : [...current, size].sort((a, b) => a - b);
     });
     return;
   }
@@ -310,6 +318,40 @@ root.addEventListener('change', (e) => {
   if (action === 'toggle-auto-proof') {
     store.update((s) => {
       s.fermentation.autoAdjustProof = el.checked;
+    });
+    return;
+  }
+
+  if (action === 'toggle-auto-fill-trays') {
+    store.update((s) => {
+      s.equipment.autoFillTrays = el.checked;
+    });
+    return;
+  }
+
+  if (action === 'set-buffer-flavor') {
+    store.update((s) => {
+      s.equipment.bufferFlavorId = el.value;
+    });
+    return;
+  }
+
+  if (action === 'cfg-tray-sizes-list') {
+    const parsed = Array.from(
+      new Set(
+        el.value
+          .split(/[,\s]+/)
+          .map((v) => Math.floor(Number(v)))
+          .filter((n) => Number.isFinite(n) && n > 0 && n <= 100)
+      )
+    ).sort((a, b) => a - b);
+    if (parsed.length === 0) {
+      showToast('Enter at least one valid tray size (e.g. 9, 12).');
+      render();
+      return;
+    }
+    store.update((s) => {
+      s.equipment.traySizes = parsed;
     });
     return;
   }
