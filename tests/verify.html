@@ -18,6 +18,7 @@
   <script type="module">
     import { createBox, createDefaultState, packCountsIntoBoxes } from '../src/data/defaults.js';
     import {
+      buildEditableTrayPlanFromIngredients,
       calculateIngredients,
       calculateSchedule,
       computeTrayPlan,
@@ -420,6 +421,89 @@
         ing.activeFlavors.find((f) => f.id === 'cookie_butter')?.targetCount === 4 &&
         ing.activeFlavors.find((f) => f.id === 'milk_cream')?.targetCount === 4 &&
         ing.activeFlavors.find((f) => f.id === 'mentaiko')?.targetCount === 3
+      );
+    }
+
+    // Test 10: Custom tray plan override (size, exact order, wave/pickup moves, shortfall, reset)
+    {
+      const state = createDefaultState();
+      state.boxes = [
+        createBox({ id: 'ct_b1', name: 'Fifi 1', size: 4, pickupTime: '2026-12-31T19:00', items: { cookie_butter: 1, hojicha: 2, ube: 1 } }),
+        createBox({ id: 'ct_b2', name: 'Fifi 2', size: 4, pickupTime: '2026-12-31T19:00', items: { cookie_butter: 1, hojicha: 2, ube: 1 } }),
+        createBox({ id: 'ct_b3', name: 'Fifi 3', size: 6, pickupTime: '2026-12-31T19:00', items: { hojicha: 3, ube: 3 } }),
+        createBox({ id: 'ct_b4', name: 'Chris', size: 4, pickupTime: '2026-12-31T17:00', items: { hojicha: 2, milk_cream: 2 } }),
+        createBox({ id: 'ct_b5', name: 'Martina', size: 4, pickupTime: '2026-12-31T17:00', items: { hojicha: 1, milk_cream: 2, original: 1 } }),
+        createBox({ id: 'ct_b6', name: 'Tiffany', size: 6, pickupTime: '2026-12-31T17:00', items: { original: 6 } }),
+        createBox({ id: 'ct_b7', name: 'Sarah', size: 6, pickupTime: '2026-12-31T17:00', items: { cookie_butter: 1, hojicha: 2, original: 3 } }),
+        createBox({ id: 'ct_b8', name: 'Lily', size: 6, pickupTime: '2026-12-31T17:00', items: { cookie_butter: 1, hojicha: 2, milk_cream: 1, ube: 1, original: 1 } }),
+      ];
+
+      const autoIng = calculateIngredients(state);
+      const seeded = buildEditableTrayPlanFromIngredients(autoIng, state.targetFinish);
+      assert('Editable seed from auto plan has 4 trays (9,9 @ 5pm flav; 12 @ 5pm orig; 12 @ 7pm flav)',
+        seeded.length === 4 &&
+        seeded[0].size === 9 && seeded[0].wave === 'flavored' &&
+        seeded[1].size === 9 && seeded[1].wave === 'flavored' &&
+        seeded[2].size === 12 && seeded[2].wave === 'original' &&
+        seeded[3].size === 12 && seeded[3].pickupTime === '2026-12-31T19:00',
+        JSON.stringify(seeded)
+      );
+
+      // Change Tray 2 from 9 -> 12 so 5pm Early is [9, 12] (exact non-sorted order!) -> 45 total (+5 buf)
+      state.customTrayPlan = structuredClone(seeded);
+      state.customTrayPlan[1].size = 12;
+      const customIng = calculateIngredients(state);
+      const customSched = calculateSchedule(state, customIng);
+      assert('Custom tray sizes [9, 12, 12, 12] update totalBreads=45, buffer=5, butter=562.5g',
+        customIng.trayPlan.isCustom === true &&
+        customIng.totalBreads === 45 &&
+        customIng.bufferBreads === 5 &&
+        approx(customIng.saltedButter.totalGrams, 562.5),
+        JSON.stringify({ tot: customIng.totalBreads, buf: customIng.bufferBreads, bt: customIng.saltedButter.totalGrams })
+      );
+
+      const fivePmFlavStep = customSched.steps.find((s) => s.id.startsWith('baking_flav_') && s.pickupBadge.includes('5:00'));
+      const fivePmFlavRounds = customSched.roundsByStepId[fivePmFlavStep.id];
+      assert('Custom tray order [9, 12] is strictly preserved (Tray 1=9, Tray 2=12, not sorted!)',
+        fivePmFlavRounds.length === 2 &&
+        fivePmFlavRounds[0].breads === 9 &&
+        fivePmFlavRounds[1].breads === 12,
+        JSON.stringify(fivePmFlavRounds.map((r) => r.breads))
+      );
+
+      // Reorder Tray 1 & Tray 2 to [12, 9] -> Tray 1 becomes 12, Tray 2 becomes 9
+      const tmp = state.customTrayPlan[0];
+      state.customTrayPlan[0] = state.customTrayPlan[1];
+      state.customTrayPlan[1] = tmp;
+      const reorderedIng = calculateIngredients(state);
+      const reorderedSched = calculateSchedule(state, reorderedIng);
+      const reorderedRounds = reorderedSched.roundsByStepId[
+        reorderedSched.steps.find((s) => s.id.startsWith('baking_flav_') && s.pickupBadge.includes('5:00')).id
+      ];
+      assert('Reordered custom trays [12, 9] flip oven order to Tray 1=12, Tray 2=9',
+        reorderedRounds[0].breads === 12 && reorderedRounds[1].breads === 9
+      );
+
+      // Move 7:00 PM tray to 5:00 PM -> collapses cleanly to single-pickup split-wave schedule
+      state.customTrayPlan[3].pickupTime = '2026-12-31T17:00';
+      const movedIng = calculateIngredients(state);
+      const movedSched = calculateSchedule(state, movedIng);
+      assert('Moving 7pm tray to 5pm collapses cleanly into 1 pickup (4 trays, split-wave)',
+        movedIng.activePickups.length === 1 && !movedSched.multiPickup && movedSched.splitWaves && movedIng.trayPlan.trayCount === 4
+      );
+
+      // Shortfall: remove one 12-tray -> capacity 33 < 40 ordered -> shortfallBreads = 7, bufferBreads = 0
+      state.customTrayPlan.pop();
+      const shortIng = calculateIngredients(state);
+      assert('Removing tray below ordered count reports shortfallBreads=7 & bufferBreads=0 safely',
+        shortIng.trayPlan.shortfallBreads === 7 && shortIng.bufferBreads === 0 && shortIng.trayPlan.customCapacity === 33
+      );
+
+      // Reset to auto
+      state.customTrayPlan = null;
+      const resetIng = calculateIngredients(state);
+      assert('Resetting customTrayPlan=null restores auto plan (42 baked, +2 buf, 2×12 + 2×9)',
+        !resetIng.trayPlan.isCustom && resetIng.totalBreads === 42 && resetIng.bufferBreads === 2 && resetIng.trayPlan.layoutLabel === '2×12 + 2×9'
       );
     }
 

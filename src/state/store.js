@@ -111,6 +111,20 @@ function migrateState(parsed) {
       .map((f) => f.id);
   }
 
+  const mergedCustomTrayPlan =
+    Array.isArray(parsed.customTrayPlan) && parsed.customTrayPlan.length > 0
+      ? parsed.customTrayPlan
+          .map((t, idx) => ({
+            id: typeof t?.id === 'string' && t.id ? t.id : `ct_${idx + 1}`,
+            size: Math.max(1, Math.min(36, Math.floor(Number(t?.size) || 9))),
+            wave: t?.wave === 'original' ? 'original' : 'flavored',
+            pickupTime:
+              typeof t?.pickupTime === 'string' && t.pickupTime.includes('T')
+                ? t.pickupTime
+                : targetFinish,
+          }))
+      : null;
+
   return {
     ...fallback,
     ...parsed,
@@ -121,6 +135,7 @@ function migrateState(parsed) {
     targetFinish,
     enabledFlavorIds,
     boxes: mergedBoxes,
+    customTrayPlan: mergedCustomTrayPlan,
     doughRecipe: {
       ...fallback.doughRecipe,
       ...(parsed.doughRecipe || {}),
@@ -247,6 +262,7 @@ export function createStore() {
       fermentation: state.fermentation,
       enabledFlavorIds: state.enabledFlavorIds,
       boxes: state.boxes,
+      customTrayPlan: state.customTrayPlan,
       checkedIngredients: state.ui.checkedIngredients,
       checkedSteps: state.ui.checkedSteps,
       locked,
@@ -446,6 +462,10 @@ export function createStore() {
           ? viewingDay.enabledFlavorIds
           : state.enabledFlavorIds,
         boxes: Array.isArray(viewingDay.boxes) ? viewingDay.boxes : [],
+        customTrayPlan:
+          Array.isArray(viewingDay.customTrayPlan) && viewingDay.customTrayPlan.length > 0
+            ? viewingDay.customTrayPlan
+            : null,
         doughRecipe: snap.doughRecipe || state.doughRecipe,
         flavors: Array.isArray(snap.flavors) && snap.flavors.length > 0 ? snap.flavors : state.flavors,
         equipment: snap.equipment || state.equipment,
@@ -559,9 +579,22 @@ export function createStore() {
             items: { ...(b.items || {}) },
           });
         });
+        next.customTrayPlan =
+          Array.isArray(cloneFrom.customTrayPlan) && cloneFrom.customTrayPlan.length > 0
+            ? cloneFrom.customTrayPlan.map((t, idx) => {
+                const [, timePart = '17:00'] = (t.pickupTime || '').split('T');
+                return {
+                  id: `ct_${Date.now()}_${idx}`,
+                  size: Math.max(1, Math.min(36, Math.floor(Number(t.size) || 9))),
+                  wave: t.wave === 'original' ? 'original' : 'flavored',
+                  pickupTime: `${newDate}T${timePart}`,
+                };
+              })
+            : null;
       } else {
         // Start fresh empty day keeping the day's flavor menu
         next.boxes = [];
+        next.customTrayPlan = null;
       }
 
       viewingDay = null;
@@ -591,6 +624,10 @@ export function createStore() {
         ? target.enabledFlavorIds
         : next.enabledFlavorIds;
       next.boxes = Array.isArray(target.boxes) ? target.boxes : [];
+      next.customTrayPlan =
+        Array.isArray(target.customTrayPlan) && target.customTrayPlan.length > 0
+          ? structuredClone(target.customTrayPlan)
+          : null;
       next.ui.checkedIngredients = target.checkedIngredients || {};
       next.ui.checkedSteps = target.checkedSteps || {};
 

@@ -44,7 +44,7 @@ export function buildBakeSheetText(state, ing, schedule) {
     `Fermentation: ${state.fermentation.mode === 'overnight' ? 'Overnight' : 'Same-Day'} · ${state.fermentation.yeastPercent}% yeast · ${state.fermentation.ambientTempF}°F · ${state.fermentation.ambientHumidityPct ?? 60}% RH`
   );
   lines.push(
-    `Oven & Trays: ${schedule.traysNeeded} trays (${ing.trayPlan.layoutLabel}) · ${schedule.ovenRounds} oven ${schedule.ovenRounds === 1 ? 'round' : 'rounds'}`
+    `Oven & Trays: ${schedule.traysNeeded} trays (${ing.trayPlan.isCustom ? `Custom: ${ing.trayPlan.orderLabel}` : ing.trayPlan.layoutLabel}) · ${schedule.ovenRounds} oven ${schedule.ovenRounds === 1 ? 'round' : 'rounds'}`
   );
   lines.push('');
 

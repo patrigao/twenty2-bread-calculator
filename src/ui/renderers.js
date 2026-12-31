@@ -1,11 +1,13 @@
 // Modular DOM renderers for Bake Planner and Configuration views.
 
 import {
+  buildEditableTrayPlanFromIngredients,
   formatClock,
   formatDateTimeShort,
   formatDuration,
   formatWeight,
   getDayOffsetLabel,
+  parseLocalDateTime,
 } from '../engine/calculator.js';
 import {
   formatPacificDateTimeWithTz,
@@ -529,18 +531,14 @@ function renderBoxesPlannerCard(state, ing, schedule, isReadOnly, uiLocal = {}) 
     )
     .join('');
 
-  const bufferBannerHtml =
-    ing.bufferBreads > 0
-      ? `<div class="buffer-banner">
-           <div>
-             <strong>Full-tray buffer active:</strong> Ordered <strong>${ing.targetBreads}</strong> + <strong>${ing.bufferBreads} buffer</strong> = <strong>${ing.totalBreads} total baked</strong> across <strong>${tp.trayCount} full trays (${escapeHtml(tp.layoutLabel)})</strong> — zero unfilled trays.
-           </div>
-           <label style="display:inline-flex; align-items:center; gap:6px; font-weight:600;" class="no-print">
-             Buffer flavor:
-             <select class="select input-sm" data-action="set-buffer-flavor" ${dis}>${bufferFlavorOptions}</select>
-           </label>
-         </div>`
-      : '';
+  const bufferBannerHtml = renderTrayPlanBanner(
+    state,
+    ing,
+    schedule,
+    bufferFlavorOptions,
+    isReadOnly,
+    uiLocal
+  );
 
   const csvPreviewHtml =
     pendingCsv && !isReadOnly
@@ -799,6 +797,341 @@ function renderBoxesPlannerCard(state, ing, schedule, isReadOnly, uiLocal = {}) 
           : ''
       }
     </section>
+  `;
+}
+
+function renderTrayPlanBanner(state, ing, schedule, bufferFlavorOptions, isReadOnly, uiLocal) {
+  if (ing.targetBreads <= 0) return '';
+
+  const tp = ing.trayPlan;
+  const dis = isReadOnly ? 'disabled' : '';
+  const isCustom = Boolean(tp.isCustom);
+  const shortfall = Number(tp.shortfallBreads) || 0;
+  const showEditor = Boolean(uiLocal.showTrayEditor) && !isReadOnly;
+
+  const bannerCls =
+    shortfall > 0
+      ? 'buffer-banner is-shortfall'
+      : isCustom
+      ? 'buffer-banner is-custom'
+      : ing.bufferBreads > 0
+      ? 'buffer-banner'
+      : 'buffer-banner is-neutral';
+
+  let headlineHtml;
+  if (shortfall > 0) {
+    headlineHtml = `
+      <strong>Custom tray plan (short by ${shortfall}):</strong>
+      Trays hold <strong>${tp.customCapacity}</strong> breads, but <strong>${ing.targetBreads}</strong> are ordered — add a tray or increase tray sizes.
+    `;
+  } else if (isCustom) {
+    const bufPart =
+      ing.bufferBreads > 0
+        ? ` + <strong>${ing.bufferBreads} buffer</strong>`
+        : '';
+    headlineHtml = `
+      <span class="custom-plan-badge">Custom</span>
+      <strong>Tray plan override:</strong> Ordered <strong>${ing.targetBreads}</strong>${bufPart} = <strong>${ing.totalBreads} total baked</strong> across <strong>${tp.trayCount} ${tp.trayCount === 1 ? 'tray' : 'trays'} (${escapeHtml(tp.orderLabel || tp.layoutLabel)})</strong>.
+    `;
+  } else if (ing.bufferBreads > 0) {
+    headlineHtml = `
+      <strong>Full-tray buffer active:</strong> Ordered <strong>${ing.targetBreads}</strong> + <strong>${ing.bufferBreads} buffer</strong> = <strong>${ing.totalBreads} total baked</strong> across <strong>${tp.trayCount} full ${tp.trayCount === 1 ? 'tray' : 'trays'} (${escapeHtml(tp.layoutLabel)})</strong> — zero unfilled trays.
+    `;
+  } else {
+    const fullWord = tp.allTraysFull ? 'full ' : '';
+    const suffix = tp.allTraysFull ? ' — zero unfilled trays.' : '.';
+    headlineHtml = `
+      <strong>Tray plan:</strong> Ordered <strong>${ing.targetBreads}</strong> = <strong>${ing.totalBreads} total baked</strong> across <strong>${tp.trayCount} ${fullWord}${tp.trayCount === 1 ? 'tray' : 'trays'} (${escapeHtml(tp.layoutLabel)})</strong>${suffix}
+    `;
+  }
+
+  let editorHtml = '';
+  if (showEditor) {
+    const editableTrays =
+      Array.isArray(state.customTrayPlan) && state.customTrayPlan.length > 0
+        ? state.customTrayPlan
+        : buildEditableTrayPlanFromIngredients(ing, state.targetFinish);
+
+    const allowedSizes =
+      Array.isArray(state.equipment.traySizes) && state.equipment.traySizes.length > 0
+        ? [...state.equipment.traySizes].sort((a, b) => a - b)
+        : [9, 12];
+    const quickSizes = Array.from(new Set([9, 12, ...allowedSizes])).sort((a, b) => a - b);
+
+    // Distinct pickup times across boxes, active pickups, and custom trays
+    const pickupSet = new Set();
+    for (const b of state.boxes || []) {
+      if (b.pickupTime) pickupSet.add(b.pickupTime);
+    }
+    for (const p of ing.activePickups || []) {
+      if (p.finishTime) pickupSet.add(p.finishTime);
+    }
+    for (const t of editableTrays) {
+      if (t.pickupTime) pickupSet.add(t.pickupTime);
+    }
+    if (pickupSet.size === 0 && state.targetFinish) pickupSet.add(state.targetFinish);
+    const pickupOptions = Array.from(pickupSet).sort(
+      (a, b) => parseLocalDateTime(a).getTime() - parseLocalDateTime(b).getTime()
+    );
+    const showPickupSelect = pickupOptions.length > 1;
+
+    // Build per-(pickupTime|wave) live scheduled bake slot metadata
+    const slotsByWaveKey = new Map();
+    const roundsMap = schedule.roundsByStepId || {};
+    const expandRounds = (rounds) => {
+      const out = [];
+      for (const rd of rounds || []) {
+        for (let k = 0; k < (rd.trays?.length || 1); k++) {
+          out.push({
+            label: rd.trays?.length === 1 ? rd.label : `${rd.label} (#${k + 1})`,
+            window: `${formatClock(rd.startMs)}–${formatClock(rd.endMs)}`,
+          });
+        }
+      }
+      return out;
+    };
+
+    if (schedule.multiPickup) {
+      for (const p of ing.activePickups || []) {
+        slotsByWaveKey.set(`${p.finishTime}|flavored`, expandRounds(roundsMap[`baking_flav_${p.id}`]));
+        slotsByWaveKey.set(`${p.finishTime}|original`, expandRounds(roundsMap[`baking_orig_${p.id}`]));
+      }
+    } else if (ing.activePickups.length === 1) {
+      const pTime = ing.activePickups[0].finishTime;
+      if (schedule.splitWaves) {
+        slotsByWaveKey.set(`${pTime}|flavored`, expandRounds(roundsMap.baking_flavored));
+        slotsByWaveKey.set(`${pTime}|original`, expandRounds(roundsMap.baking_original));
+      } else {
+        const singleRounds = expandRounds(roundsMap.baking);
+        const wave = ing.activePickups[0].trayPlan.flavoredTrays.length > 0 ? 'flavored' : 'original';
+        slotsByWaveKey.set(`${pTime}|${wave}`, singleRounds);
+      }
+    }
+
+    // Group editableTrays by (pickupTime, wave) in chronological pickup order (Early then Fresh)
+    const groups = [];
+    for (const tk of pickupOptions) {
+      for (const wv of ['flavored', 'original']) {
+        const key = `${tk}|${wv}`;
+        const list = editableTrays.filter(
+          (t) =>
+            (t.pickupTime || state.targetFinish) === tk &&
+            (t.wave === 'original' ? 'original' : 'flavored') === wv
+        );
+        if (list.length > 0) {
+          groups.push({ key, pickupTime: tk, wave: wv, trays: list });
+        }
+      }
+    }
+
+    const totalCap = editableTrays.reduce((s, t) => s + (Number(t.size) || 0), 0);
+    const totalCount = editableTrays.length;
+
+    const groupsHtml = groups
+      .map((grp) => {
+        const grpBreads = grp.trays.reduce((s, t) => s + (Number(t.size) || 0), 0);
+        const pClock = formatClock(parseLocalDateTime(grp.pickupTime).getTime());
+        const waveTitle =
+          grp.wave === 'original'
+            ? 'Fresh (Original · Pre-Pack)'
+            : 'Early (Flavored · Cool + Fill)';
+        const slots = slotsByWaveKey.get(grp.key) || [];
+
+        const rowsHtml = grp.trays
+          .map((t, idxInGroup) => {
+            const slot = slots[idxInGroup];
+            const trayLabel = slot?.label || `Tray ${idxInGroup + 1}`;
+            const timeBadge = slot?.window ? `<span class="tray-row-time">${escapeHtml(slot.window)}</span>` : '';
+            const isFirst = idxInGroup === 0;
+            const isLast = idxInGroup === grp.trays.length - 1;
+
+            const sizeBtnsHtml = quickSizes
+              .map(
+                (sz) => `
+                <button
+                  type="button"
+                  class="tray-sz-btn ${Number(t.size) === sz ? 'is-active' : ''}"
+                  data-action="tray-set-size"
+                  data-tray-id="${escapeHtml(t.id)}"
+                  data-size="${sz}"
+                >${sz}</button>`
+              )
+              .join('');
+
+            const pickupSelectHtml = showPickupSelect
+              ? `<select
+                   class="select input-sm tray-select"
+                   data-action="tray-set-pickup"
+                   data-tray-id="${escapeHtml(t.id)}"
+                   aria-label="Pickup time for ${escapeHtml(trayLabel)}"
+                 >
+                   ${pickupOptions
+                     .map((pk) => {
+                       const lbl = formatClock(parseLocalDateTime(pk).getTime());
+                       return `<option value="${escapeHtml(pk)}" ${pk === t.pickupTime ? 'selected' : ''}>${escapeHtml(lbl)}</option>`;
+                     })
+                     .join('')}
+                 </select>`
+              : '';
+
+            return `
+              <div class="tray-editor-row">
+                <div class="tray-row-id">
+                  <span class="tray-row-label">${escapeHtml(trayLabel)}</span>
+                  ${timeBadge}
+                </div>
+
+                <div class="tray-size-controls" role="group" aria-label="Tray size">
+                  ${sizeBtnsHtml}
+                  <input
+                    type="number"
+                    min="1"
+                    max="36"
+                    step="1"
+                    class="input input-sm tray-custom-num"
+                    data-action="tray-input-size"
+                    data-tray-id="${escapeHtml(t.id)}"
+                    value="${Number(t.size)}"
+                    title="Custom breads on this tray"
+                    aria-label="Breads on ${escapeHtml(trayLabel)}"
+                  />
+                </div>
+
+                <div class="tray-row-assign">
+                  <select
+                    class="select input-sm tray-select"
+                    data-action="tray-set-wave"
+                    data-tray-id="${escapeHtml(t.id)}"
+                    aria-label="Bake wave for ${escapeHtml(trayLabel)}"
+                  >
+                    <option value="flavored" ${t.wave !== 'original' ? 'selected' : ''}>Early (Cool + Fill)</option>
+                    <option value="original" ${t.wave === 'original' ? 'selected' : ''}>Fresh (Pre-Pack)</option>
+                  </select>
+                  ${pickupSelectHtml}
+                </div>
+
+                <div class="tray-row-actions">
+                  <button
+                    type="button"
+                    class="btn btn-secondary btn-xs tray-icon-btn"
+                    data-action="tray-move"
+                    data-tray-id="${escapeHtml(t.id)}"
+                    data-dir="-1"
+                    ${isFirst ? 'disabled' : ''}
+                    title="${isFirst ? 'Already first in this wave' : 'Move earlier in wave'}"
+                    aria-label="Move tray earlier"
+                  >↑</button>
+                  <button
+                    type="button"
+                    class="btn btn-secondary btn-xs tray-icon-btn"
+                    data-action="tray-move"
+                    data-tray-id="${escapeHtml(t.id)}"
+                    data-dir="1"
+                    ${isLast ? 'disabled' : ''}
+                    title="${isLast ? 'Already last in this wave' : 'Move later in wave'}"
+                    aria-label="Move tray later"
+                  >↓</button>
+                  <button
+                    type="button"
+                    class="btn btn-ghost btn-xs tray-icon-btn"
+                    style="color:var(--danger);"
+                    data-action="tray-remove"
+                    data-tray-id="${escapeHtml(t.id)}"
+                    ${totalCount <= 1 ? 'disabled' : ''}
+                    title="Remove tray"
+                    aria-label="Remove tray"
+                  >✕</button>
+                </div>
+              </div>
+            `;
+          })
+          .join('');
+
+        return `
+          <div class="tray-wave-group">
+            ${
+              groups.length > 1 || showPickupSelect
+                ? `<div class="tray-wave-head">
+                     <span><strong>${escapeHtml(pClock)}</strong> · ${escapeHtml(waveTitle)}</span>
+                     <span class="tray-wave-meta">${grp.trays.length} ${grp.trays.length === 1 ? 'tray' : 'trays'} · ${grpBreads} breads</span>
+                   </div>`
+                : ''
+            }
+            <div class="tray-editor-list">${rowsHtml}</div>
+          </div>
+        `;
+      })
+      .join('');
+
+    const addBtnsHtml = quickSizes
+      .map(
+        (sz) =>
+          `<button type="button" class="btn btn-secondary btn-xs" data-action="tray-add" data-size="${sz}">+ ${sz}-tray</button>`
+      )
+      .join('');
+
+    editorHtml = `
+      <div class="tray-editor-panel no-print">
+        <div class="tray-editor-top">
+          <div class="tray-editor-hint">
+            Adjust tray sizes, baking wave (Early vs. Fresh), pickup wave, or oven order. Changes update dough, buffer, and the timeline live.
+          </div>
+          <div class="tray-editor-toolbar">
+            ${addBtnsHtml}
+            ${
+              isCustom
+                ? `<button type="button" class="btn btn-ghost btn-xs" data-action="reset-custom-trays">Reset to Auto</button>`
+                : ''
+            }
+          </div>
+        </div>
+
+        ${groupsHtml}
+
+        <div class="tray-editor-foot">
+          <span>
+            Custom total: <strong>${totalCap} breads</strong> across <strong>${totalCount} ${totalCount === 1 ? 'tray' : 'trays'}</strong>
+            · Ordered: <strong>${ing.targetBreads}</strong>
+            ${
+              totalCap >= ing.targetBreads
+                ? `· Buffer: <strong>+${totalCap - ing.targetBreads}</strong>`
+                : `· <strong style="color:var(--danger);">Short by ${ing.targetBreads - totalCap} breads</strong>`
+            }
+          </span>
+        </div>
+      </div>
+    `;
+  }
+
+  return `
+    <div class="${bannerCls}">
+      <div class="buffer-banner-row">
+        <div class="buffer-banner-text">${headlineHtml}</div>
+        <div class="buffer-banner-actions no-print">
+          ${
+            ing.bufferBreads > 0
+              ? `<label class="buffer-flavor-select">
+                   Buffer flavor:
+                   <select class="select input-sm" data-action="set-buffer-flavor" ${dis}>${bufferFlavorOptions}</select>
+                 </label>`
+              : ''
+          }
+          ${
+            !isReadOnly && isCustom && !showEditor
+              ? `<button type="button" class="btn btn-ghost btn-xs" data-action="reset-custom-trays">Reset Auto</button>`
+              : ''
+          }
+          ${
+            !isReadOnly
+              ? `<button type="button" class="btn btn-secondary btn-xs" data-action="toggle-tray-editor" aria-expanded="${showEditor}">
+                   ${showEditor ? 'Done Adjusting' : 'Adjust Trays'}
+                 </button>`
+              : ''
+          }
+        </div>
+      </div>
+      ${editorHtml}
+    </div>
   `;
 }
 
@@ -1305,12 +1638,12 @@ function renderPreferencesSummaryCard(state) {
       detail: `Cream flavors share one combined whipped cream base (heavy cream + condensed milk whipped together once) and divide by weight before folding in flavorings. Whipping (${whipStep?.baseMinutes ?? 45}m) runs ${whipWhere}.`,
     },
     {
-      title: 'Full-Tray Spacing & Auto-Buffering',
+      title: 'Full-Tray Spacing, Auto-Buffering & Manual Override',
       detail: `Allowed full-tray sizes: ${traySizesStr} breads/tray (${equipment.traysPerOvenLoad} tray/load, ${bakeStep?.baseMinutes ?? 30}m/round). ${
         equipment.autoFillTrays !== false
           ? `Prefers fewer trays total and automatically buffers extra breads (${bufferName}) so there are zero unfilled trays.`
           : 'Auto-buffering is off (breads space evenly across the fewest trays).'
-      }`,
+      } Use "Adjust Trays" in the Tray Plan banner anytime to override tray sizes, baking order, wave (Early vs. Fresh), or pickup assignment.`,
     },
     {
       title: 'Fresh Original Delay (5:00 PM & Pooled Late)',

@@ -1,7 +1,11 @@
 // Application entry point: connects state store, calculation engine, and interactive DOM events.
 
 import { createBox, createDefaultBoxes } from './data/defaults.js';
-import { calculateIngredients, calculateSchedule } from './engine/calculator.js';
+import {
+  buildEditableTrayPlanFromIngredients,
+  calculateIngredients,
+  calculateSchedule,
+} from './engine/calculator.js';
 import { parseOrdersCsv } from './engine/csvImport.js';
 import { parseHotplatePdfFile } from './engine/pdfImport.js';
 import {
@@ -31,6 +35,7 @@ const uiLocal = {
   newDayLabel: '',
   cloneSourceDate: null,
   pendingCsvImport: null,
+  showTrayEditor: false,
 };
 
 let toastTimer = null;
@@ -145,6 +150,15 @@ printBtn.addEventListener('click', () => {
   }
   setTimeout(() => window.print(), 60);
 });
+
+// Materializes the auto-generated tray plan into state.customTrayPlan on first manual edit
+function ensureCustomTrayPlan(s) {
+  if (!Array.isArray(s.customTrayPlan) || s.customTrayPlan.length === 0) {
+    const curIng = calculateIngredients(s);
+    s.customTrayPlan = buildEditableTrayPlanFromIngredients(curIng, s.targetFinish);
+  }
+  return s.customTrayPlan;
+}
 
 // Helper: replace the time portion (HH:mm) on an existing datetime-local string
 function setHourOnDateTimeLocal(dateTimeStr, hour24) {
@@ -322,6 +336,7 @@ root.addEventListener('click', (e) => {
       );
       if (mode === 'replace') {
         s.boxes = freshBoxes;
+        s.customTrayPlan = null;
         if (pending.uniquePickupTimes?.length > 0) {
           s.targetFinish = pending.uniquePickupTimes[pending.uniquePickupTimes.length - 1];
         }
@@ -520,9 +535,93 @@ root.addEventListener('click', (e) => {
     return;
   }
 
+  if (action === 'toggle-tray-editor') {
+    uiLocal.showTrayEditor = !uiLocal.showTrayEditor;
+    render();
+    return;
+  }
+
+  if (action === 'reset-custom-trays') {
+    store.update((s) => {
+      s.customTrayPlan = null;
+    });
+    showToast('Restored auto-optimized tray plan');
+    return;
+  }
+
+  if (action === 'tray-set-size') {
+    const tid = el.dataset.trayId;
+    const size = Math.max(1, Math.min(36, Math.floor(Number(el.dataset.size) || 9)));
+    store.update((s) => {
+      const list = ensureCustomTrayPlan(s);
+      const item = list.find((t) => t.id === tid);
+      if (item) item.size = size;
+    });
+    return;
+  }
+
+  if (action === 'tray-move') {
+    const tid = el.dataset.trayId;
+    const dir = Number(el.dataset.dir) < 0 ? -1 : 1;
+    store.update((s) => {
+      const list = ensureCustomTrayPlan(s);
+      const idx = list.findIndex((t) => t.id === tid);
+      if (idx === -1) return;
+      const cur = list[idx];
+      const curWave = cur.wave === 'original' ? 'original' : 'flavored';
+      const curTime = cur.pickupTime || s.targetFinish;
+      // Find the nearest neighbor in the SAME (pickupTime, wave) group
+      let neighborIdx = -1;
+      for (let i = idx + dir; i >= 0 && i < list.length; i += dir) {
+        const cand = list[i];
+        const cWave = cand.wave === 'original' ? 'original' : 'flavored';
+        const cTime = cand.pickupTime || s.targetFinish;
+        if (cWave === curWave && cTime === curTime) {
+          neighborIdx = i;
+          break;
+        }
+      }
+      if (neighborIdx !== -1) {
+        const tmp = list[idx];
+        list[idx] = list[neighborIdx];
+        list[neighborIdx] = tmp;
+      }
+    });
+    return;
+  }
+
+  if (action === 'tray-add') {
+    const size = Math.max(1, Math.min(36, Math.floor(Number(el.dataset.size) || 12)));
+    store.update((s) => {
+      const list = ensureCustomTrayPlan(s);
+      const last = list[list.length - 1];
+      list.push({
+        id: `ct_${Date.now()}_${Math.floor(Math.random() * 1000)}`,
+        size,
+        wave: last?.wave || 'flavored',
+        pickupTime: last?.pickupTime || s.targetFinish,
+      });
+    });
+    return;
+  }
+
+  if (action === 'tray-remove') {
+    const tid = el.dataset.trayId;
+    store.update((s) => {
+      const list = ensureCustomTrayPlan(s);
+      if (list.length <= 1) {
+        showToast('At least one tray is required.');
+        return;
+      }
+      s.customTrayPlan = list.filter((t) => t.id !== tid);
+    });
+    return;
+  }
+
   if (action === 'load-sample-boxes') {
     store.update((s) => {
       s.boxes = createDefaultBoxes(s.targetFinish);
+      s.customTrayPlan = null;
     });
     showToast('Loaded sample 48-bread drop (6×6-pk + 3×4-pk)');
     return;
@@ -531,7 +630,9 @@ root.addEventListener('click', (e) => {
   if (action === 'clear-all-boxes') {
     store.update((s) => {
       s.boxes = [];
+      s.customTrayPlan = null;
     });
+    uiLocal.showTrayEditor = false;
     return;
   }
 
@@ -786,6 +887,45 @@ root.addEventListener('change', (e) => {
   if (action === 'set-buffer-flavor') {
     store.update((s) => {
       s.equipment.bufferFlavorId = el.value;
+    });
+    return;
+  }
+
+  if (action === 'tray-input-size') {
+    const tid = el.dataset.trayId;
+    const val = Math.floor(Number(el.value));
+    if (!Number.isFinite(val) || val < 1 || val > 36) {
+      showToast('Tray size must be between 1 and 36 breads.');
+      render();
+      return;
+    }
+    store.update((s) => {
+      const list = ensureCustomTrayPlan(s);
+      const item = list.find((t) => t.id === tid);
+      if (item) item.size = val;
+    });
+    return;
+  }
+
+  if (action === 'tray-set-wave') {
+    const tid = el.dataset.trayId;
+    const nextWave = el.value === 'original' ? 'original' : 'flavored';
+    store.update((s) => {
+      const list = ensureCustomTrayPlan(s);
+      const item = list.find((t) => t.id === tid);
+      if (item) item.wave = nextWave;
+    });
+    return;
+  }
+
+  if (action === 'tray-set-pickup') {
+    const tid = el.dataset.trayId;
+    const nextPickup = el.value;
+    if (!nextPickup || !nextPickup.includes('T')) return;
+    store.update((s) => {
+      const list = ensureCustomTrayPlan(s);
+      const item = list.find((t) => t.id === tid);
+      if (item) item.pickupTime = nextPickup;
     });
     return;
   }

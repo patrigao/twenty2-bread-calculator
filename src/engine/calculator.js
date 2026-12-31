@@ -68,6 +68,32 @@ export function formatTrayLayout(trays) {
 }
 
 /**
+ * Formats an ordered array of tray sizes like [9, 12, 9, 12] into "9 → 12 → 9 → 12".
+ */
+export function formatTraySequence(trays) {
+  if (!trays || trays.length === 0) return '—';
+  return trays.join(' → ');
+}
+
+/**
+ * Converts the active ingredient summary's planned trays into an editable customTrayPlan array.
+ */
+export function buildEditableTrayPlanFromIngredients(ing, fallbackFinishTime) {
+  const items = [];
+  let idx = 1;
+  for (const p of ing?.activePickups || []) {
+    const pTime = p.finishTime || fallbackFinishTime;
+    for (const sz of p.trayPlan?.flavoredTrays || []) {
+      items.push({ id: `ct_${idx++}`, size: sz, wave: 'flavored', pickupTime: pTime });
+    }
+    for (const sz of p.trayPlan?.originalTrays || []) {
+      items.push({ id: `ct_${idx++}`, size: sz, wave: 'original', pickupTime: pTime });
+    }
+  }
+  return items;
+}
+
+/**
  * Suggests a clean combination of 6-pack and 4-pack boxes for a bread total (preferring fewer boxes).
  */
 export function suggestBoxes46(totalBreads) {
@@ -753,6 +779,285 @@ function getNormalizedPickups(state) {
 }
 
 /**
+ * Builds pickup summaries from a user-defined customTrayPlan while keeping ordered box counts
+ * and flavor totals strictly tied to state.boxes.
+ */
+function buildCustomPickupSummaries(state, flavors, equipment, bufferFlavor) {
+  const allowedSizes = normalizeTraySizes(equipment.traySizes);
+  const customTrays = state.customTrayPlan
+    .map((t, idx) => ({
+      id: typeof t?.id === 'string' && t.id ? t.id : `ct_${idx + 1}`,
+      size: Math.max(1, Math.min(36, Math.floor(Number(t?.size) || 9))),
+      wave: t?.wave === 'original' ? 'original' : 'flavored',
+      pickupTime:
+        typeof t?.pickupTime === 'string' && t.pickupTime.includes('T')
+          ? t.pickupTime
+          : state.targetFinish,
+    }))
+    .filter((t) => t.size > 0);
+
+  if (customTrays.length === 0) return null;
+
+  const boxes = Array.isArray(state.boxes) ? state.boxes : [];
+  let totalOrderedBreads = 0;
+  let totalOrderedFilled = 0;
+  let totalOrderedPlain = 0;
+  let totalUnassigned = 0;
+
+  const measureBox = (box) => {
+    const sz = Number(box.size) === 4 ? 4 : 6;
+    let assigned = 0;
+    let filled = 0;
+    let plain = 0;
+    const counts = {};
+    for (const f of flavors) {
+      const q = Math.max(0, Math.floor(Number(box.items?.[f.id]) || 0));
+      if (q <= 0) continue;
+      counts[f.id] = q;
+      assigned += q;
+      if (f.needsFilling) filled += q;
+      else plain += q;
+    }
+    const unassigned = Math.max(0, sz - assigned);
+    return { sz, assigned, unassigned, total: assigned + unassigned, filled, plain, counts };
+  };
+
+  for (const b of boxes) {
+    const m = measureBox(b);
+    totalOrderedBreads += m.total;
+    totalOrderedFilled += m.filled;
+    totalOrderedPlain += m.plain;
+    totalUnassigned += m.unassigned;
+  }
+
+  if (totalOrderedBreads <= 0) return null;
+
+  // Group custom trays by pickupTime in chronological order, preserving exact tray order within each wave
+  const traysByTime = new Map();
+  for (const ct of customTrays) {
+    if (!traysByTime.has(ct.pickupTime)) traysByTime.set(ct.pickupTime, []);
+    traysByTime.get(ct.pickupTime).push(ct);
+  }
+  const timeKeys = Array.from(traysByTime.keys()).sort(
+    (a, b) => parseLocalDateTime(a).getTime() - parseLocalDateTime(b).getTime()
+  );
+
+  // Assign each box to its exact pickupTime if present, otherwise nearest earlier (or earliest) wave
+  const boxesByTime = new Map(timeKeys.map((tk) => [tk, []]));
+  for (const box of boxes) {
+    const bTime = box.pickupTime || state.targetFinish;
+    if (boxesByTime.has(bTime)) {
+      boxesByTime.get(bTime).push(box);
+    } else {
+      const bMs = parseLocalDateTime(bTime).getTime();
+      let targetKey = timeKeys[0];
+      for (const tk of timeKeys) {
+        if (parseLocalDateTime(tk).getTime() <= bMs) targetKey = tk;
+      }
+      boxesByTime.get(targetKey).push(box);
+    }
+  }
+
+  const customCapacity = customTrays.reduce((s, t) => s + t.size, 0);
+  const totalBufferBreads = Math.max(0, customCapacity - totalOrderedBreads);
+  const shortfallBreads = Math.max(0, totalOrderedBreads - customCapacity);
+  const bufferFlavorIsPlain = bufferFlavor ? !bufferFlavor.needsFilling : true;
+  const totalEffectiveFilled = totalOrderedFilled + (!bufferFlavorIsPlain ? totalBufferBreads : 0);
+
+  // First build per-pickup raw stats
+  const drafts = timeKeys.map((tk, idx) => {
+    const waveTrays = traysByTime.get(tk);
+    const flavoredTrays = waveTrays.filter((t) => t.wave !== 'original').map((t) => t.size);
+    const originalTrays = waveTrays.filter((t) => t.wave === 'original').map((t) => t.size);
+    const trays = [...flavoredTrays, ...originalTrays];
+    const flavoredWaveBreads = flavoredTrays.reduce((a, b) => a + b, 0);
+    const originalWaveBreads = originalTrays.reduce((a, b) => a + b, 0);
+    const waveTotalBreads = flavoredWaveBreads + originalWaveBreads;
+
+    const pBoxes = boxesByTime.get(tk) || [];
+    const countsByFlavor = {};
+    for (const f of flavors) countsByFlavor[f.id] = 0;
+
+    let fourPacks = 0;
+    let sixPacks = 0;
+    let explicitBoxCapacity = 0;
+    let incompleteBoxes = 0;
+    let unassignedBreads = 0;
+    let targetFilled = 0;
+    let targetPlain = 0;
+    let targetBreads = 0;
+
+    for (const box of pBoxes) {
+      const m = measureBox(box);
+      if (m.sz === 4) fourPacks += 1;
+      else sixPacks += 1;
+      explicitBoxCapacity += m.sz;
+      unassignedBreads += m.unassigned;
+      if (m.assigned !== m.sz) incompleteBoxes += 1;
+      targetFilled += m.filled;
+      targetPlain += m.plain;
+      targetBreads += m.total;
+      for (const [fid, q] of Object.entries(m.counts)) {
+        countsByFlavor[fid] = (countsByFlavor[fid] || 0) + q;
+      }
+    }
+
+    return {
+      idx,
+      tk,
+      finishMs: parseLocalDateTime(tk).getTime(),
+      pBoxes,
+      countsByFlavor,
+      fourPacks,
+      sixPacks,
+      explicitBoxCapacity,
+      incompleteBoxes,
+      unassignedBreads,
+      targetFilled,
+      targetPlain,
+      targetBreads,
+      flavoredTrays,
+      originalTrays,
+      trays,
+      flavoredWaveBreads,
+      originalWaveBreads,
+      waveTotalBreads,
+      waveFilledBreads: 0,
+    };
+  });
+
+  // Allocate filled breads across waves that have flavored trays so filling & cooling durations stay accurate
+  let placedFilled = 0;
+  for (const d of drafts) {
+    if (d.flavoredTrays.length > 0) {
+      d.waveFilledBreads = Math.min(d.flavoredWaveBreads, d.targetFilled);
+      placedFilled += d.waveFilledBreads;
+    }
+  }
+  let remFilled = Math.max(0, totalEffectiveFilled - placedFilled);
+  for (const d of drafts) {
+    if (remFilled <= 0) break;
+    if (d.flavoredTrays.length > 0) {
+      const room = Math.max(0, d.flavoredWaveBreads - d.waveFilledBreads);
+      const add = Math.min(room, remFilled);
+      d.waveFilledBreads += add;
+      remFilled -= add;
+    }
+  }
+  // If user put all trays into Original wave while filled breads exist, keep single-wave filled accounting intact
+  if (remFilled > 0 && drafts.every((d) => d.flavoredTrays.length === 0)) {
+    for (const d of drafts) {
+      d.waveFilledBreads = d.targetFilled;
+    }
+  }
+
+  // Distribute totalBufferBreads across pickups (attach to first pickup that has spare capacity, else pickup 0)
+  const bufferHolderIdx = Math.max(
+    0,
+    drafts.findIndex((d) => d.waveTotalBreads > d.targetBreads)
+  );
+
+  const pickupSummaries = drafts.map((d, i) => {
+    const pBuffer = i === bufferHolderIdx ? totalBufferBreads : 0;
+    const bakedByFlavor = { ...d.countsByFlavor };
+    if (pBuffer > 0 && bufferFlavor) {
+      bakedByFlavor[bufferFlavor.id] = (bakedByFlavor[bufferFlavor.id] || 0) + pBuffer;
+    }
+
+    let assignedBaked = 0;
+    let filledBreads = 0;
+    let creamBreads = 0;
+    for (const f of flavors) {
+      const c = bakedByFlavor[f.id] || 0;
+      assignedBaked += c;
+      if (f.needsFilling) filledBreads += c;
+      if (f.usesCreamBase) creamBreads += c;
+    }
+    const totalBreads = assignedBaked + d.unassignedBreads;
+    const splitWaves = d.flavoredTrays.length > 0 && d.originalTrays.length > 0;
+    const plainOnFlavoredWave =
+      d.flavoredTrays.length > 0 ? Math.max(0, d.flavoredWaveBreads - d.waveFilledBreads) : 0;
+
+    const trayPlan = {
+      allowedSizes,
+      autoFillTrays: equipment.autoFillTrays !== false,
+      isCustom: true,
+      customCapacity: d.waveTotalBreads,
+      shortfallBreads: i === 0 ? shortfallBreads : 0,
+      trayCount: d.trays.length,
+      trays: d.trays,
+      totalBakedBreads: d.waveTotalBreads,
+      targetBreads: d.targetBreads,
+      bufferBreads: pBuffer,
+      layoutLabel: formatTrayLayout(d.trays),
+      orderLabel: formatTraySequence(d.trays),
+      allTraysFull: d.trays.every((sz) => allowedSizes.includes(sz)),
+      splitWaves,
+      flavoredTrays: d.flavoredTrays,
+      originalTrays: d.originalTrays,
+      flavoredWaveBreads: d.flavoredWaveBreads,
+      originalWaveBreads: d.originalWaveBreads,
+      plainOnFlavoredWave,
+      flavoredLayoutLabel: formatTrayLayout(d.flavoredTrays),
+      originalLayoutLabel: formatTrayLayout(d.originalTrays),
+      flavoredOrderLabel: formatTraySequence(d.flavoredTrays),
+      originalOrderLabel: formatTraySequence(d.originalTrays),
+    };
+
+    const suggested = suggestBoxes46(d.targetBreads);
+    const effectiveFour = d.explicitBoxCapacity > 0 ? d.fourPacks : suggested.four;
+    const effectiveSix = d.explicitBoxCapacity > 0 ? d.sixPacks : suggested.six;
+    const looseBreads =
+      d.explicitBoxCapacity > 0 ? Math.max(0, d.targetBreads - d.explicitBoxCapacity) : suggested.remainder;
+
+    const label =
+      d.pBoxes.length === 1 && d.pBoxes[0].name
+        ? d.pBoxes[0].name
+        : d.pBoxes.length > 0
+        ? `${d.pBoxes.length} boxes`
+        : 'Custom wave';
+
+    return {
+      id: `pickup_custom_${i + 1}_${d.finishMs}`,
+      name: label,
+      finishTime: d.tk,
+      finishMs: d.finishMs,
+      entryMode: 'boxes',
+      boxes: d.pBoxes,
+      boxCounts: { four: d.fourPacks, six: d.sixPacks },
+      explicitBoxCapacity: d.explicitBoxCapacity,
+      incompleteBoxes: d.incompleteBoxes,
+      effectiveBoxes: { four: effectiveFour, six: effectiveSix, loose: looseBreads },
+      boxLabel: formatBoxSummary(effectiveFour, effectiveSix, looseBreads),
+      countsByFlavor: d.countsByFlavor,
+      bakedByFlavor,
+      unassignedBreads: d.unassignedBreads,
+      latePooledBoxes: 0,
+      waveIs5pmOrLater: isAtOrAfterFivePm(d.tk),
+      spillover: null,
+      targetBreads: d.targetBreads,
+      targetFilled: d.targetFilled,
+      targetPlain: d.targetPlain,
+      bufferBreads: pBuffer,
+      totalBreads,
+      waveTotalBreads: d.waveTotalBreads,
+      waveFilledBreads: d.waveFilledBreads,
+      filledBreads,
+      creamBreads,
+      plainBreads: totalBreads - filledBreads - d.unassignedBreads,
+      trayPlan,
+    };
+  });
+
+  return {
+    pickupSummaries,
+    customCapacity,
+    shortfallBreads,
+    bufferBreads: totalBufferBreads,
+  };
+}
+
+/**
  * Computes per-pickup summaries, combined tray plan, buffer allocation, and all scaled ingredients.
  */
 export function calculateIngredients(state) {
@@ -764,12 +1069,18 @@ export function calculateIngredients(state) {
     flavors[0] ||
     null;
 
-  const rawPickups = getNormalizedPickups(state);
-  const pickupSummaries = rawPickups.map((p) =>
-    resolvePickupSummary(p, flavors, equipment, bufferFlavor)
-  );
+  const hasCustomPlan = Array.isArray(state.customTrayPlan) && state.customTrayPlan.length > 0;
+  const customResult = hasCustomPlan
+    ? buildCustomPickupSummaries(state, flavors, equipment, bufferFlavor)
+    : null;
+
+  const pickupSummaries = customResult
+    ? customResult.pickupSummaries
+    : getNormalizedPickups(state).map((p) =>
+        resolvePickupSummary(p, flavors, equipment, bufferFlavor)
+      );
   const activePickups = pickupSummaries
-    .filter((p) => p.totalBreads > 0)
+    .filter((p) => (customResult ? p.trayPlan.trayCount > 0 : p.totalBreads > 0))
     .sort((a, b) => a.finishMs - b.finishMs);
 
   let targetBreads = 0;
@@ -813,11 +1124,26 @@ export function calculateIngredients(state) {
   }
 
   // Combined trayPlan summary (exact single-pickup trayPlan when 1 active pickup)
+  const isCustomTrayPlan = Boolean(customResult);
+  const shortfallBreads = customResult ? customResult.shortfallBreads : 0;
   let trayPlan;
   if (activePickups.length === 1) {
-    trayPlan = activePickups[0].trayPlan;
+    trayPlan = {
+      ...activePickups[0].trayPlan,
+      isCustom: isCustomTrayPlan,
+      customCapacity: customResult ? customResult.customCapacity : activePickups[0].trayPlan.totalBakedBreads,
+      shortfallBreads,
+      orderLabel: formatTraySequence(activePickups[0].trayPlan.trays),
+    };
   } else if (activePickups.length === 0) {
-    trayPlan = computeWaveTrayPlan(0, 0, equipment.traySizes, equipment.autoFillTrays !== false, equipment.bakeOriginalLast !== false, true);
+    const emptyPlan = computeWaveTrayPlan(0, 0, equipment.traySizes, equipment.autoFillTrays !== false, equipment.bakeOriginalLast !== false, true);
+    trayPlan = {
+      ...emptyPlan,
+      isCustom: false,
+      customCapacity: 0,
+      shortfallBreads: 0,
+      orderLabel: '—',
+    };
   } else {
     const allTrays = activePickups.flatMap((p) => p.trayPlan.trays);
     const flavTrays = activePickups.flatMap((p) => p.trayPlan.flavoredTrays);
@@ -825,12 +1151,16 @@ export function calculateIngredients(state) {
     trayPlan = {
       allowedSizes: normalizeTraySizes(equipment.traySizes),
       autoFillTrays: equipment.autoFillTrays !== false,
+      isCustom: isCustomTrayPlan,
+      customCapacity: customResult ? customResult.customCapacity : allTrays.reduce((a, b) => a + b, 0),
+      shortfallBreads,
       trayCount: allTrays.length,
       trays: allTrays,
-      totalBakedBreads: totalBreads,
+      totalBakedBreads: customResult ? customResult.customCapacity : totalBreads,
       targetBreads,
       bufferBreads,
       layoutLabel: formatTrayLayout(allTrays),
+      orderLabel: formatTraySequence(allTrays),
       allTraysFull: activePickups.every((p) => p.trayPlan.allTraysFull),
       splitWaves: activePickups.some((p) => p.trayPlan.splitWaves),
       flavoredTrays: flavTrays,
@@ -1959,13 +2289,37 @@ function calculateMultiPickupSchedule(state, ingredientSummary, traysPerOvenLoad
     occupiedOven.push(slot);
   }
 
-  // 3. Emit steps for each pickup
+  // 3. Assign chronological Tray 1..N offsets across all oven waves & emit steps
+  const ovenWaveOrder = [];
+  for (const pp of pickupPlans) {
+    if (pp.flavSlot) {
+      ovenWaveOrder.push({
+        key: `flav_${pp.pickup.id}`,
+        startMs: pp.flavSlot.startMs,
+        count: pp.pickup.trayPlan.flavoredTrays.length,
+      });
+    }
+    if (pp.origSlot) {
+      ovenWaveOrder.push({
+        key: `orig_${pp.pickup.id}`,
+        startMs: pp.origSlot.startMs,
+        count: pp.pickup.trayPlan.originalTrays.length,
+      });
+    }
+  }
+  ovenWaveOrder.sort((a, b) => a.startMs - b.startMs);
+  const offsetByWaveKey = new Map();
+  let runningOffset = 0;
+  for (const w of ovenWaveOrder) {
+    offsetByWaveKey.set(w.key, runningOffset);
+    runningOffset += w.count;
+  }
+
   const scheduled = [];
   const roundsByStepId = {};
   const allBakeRounds = [];
   const flavoredBakeRounds = [];
   const originalBakeRounds = [];
-  let trayOffset = 0;
   let totalOvenRounds = 0;
   let earliestBakeStartMs = Infinity;
   let earliestFillStartMs = Infinity;
@@ -1986,10 +2340,9 @@ function calculateMultiPickupSchedule(state, ingredientSummary, traysPerOvenLoad
         pp.flavSlot.startMs,
         roundMins,
         traysPerOvenLoad,
-        trayOffset,
+        offsetByWaveKey.get(`flav_${p.id}`) || 0,
         'flavored'
       );
-      trayOffset += p.trayPlan.flavoredTrays.length;
       roundsByStepId[sid] = rounds;
       allBakeRounds.push(...rounds);
       flavoredBakeRounds.push(...rounds);
@@ -2054,7 +2407,7 @@ function calculateMultiPickupSchedule(state, ingredientSummary, traysPerOvenLoad
         track: 'filling',
         duration: pp.fillMins,
         formulaNote: pp.fillFormula,
-        notes: `Fill ${p.filledBreads} flavored breads for ${pBadge}.`,
+        notes: `Fill ${p.waveFilledBreads ?? p.filledBreads} flavored breads for ${pBadge}.`,
         startMs: pp.fillStartMs,
         endMs: pp.fillEndMs,
         isParallel: false,
@@ -2093,10 +2446,9 @@ function calculateMultiPickupSchedule(state, ingredientSummary, traysPerOvenLoad
         pp.origSlot.startMs,
         roundMins,
         traysPerOvenLoad,
-        trayOffset,
+        offsetByWaveKey.get(`orig_${p.id}`) || 0,
         'original'
       );
-      trayOffset += p.trayPlan.originalTrays.length;
       roundsByStepId[sid] = rounds;
       allBakeRounds.push(...rounds);
       originalBakeRounds.push(...rounds);
