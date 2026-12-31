@@ -1325,8 +1325,8 @@ function renderPreferencesSummaryCard(state) {
       title: 'Late Pickups (After 5:00 PM)',
       detail:
         equipment.poolLatePickupsAfter5pm !== false
-          ? 'Prioritizes minimizing extra buffer breads by pooling pickups after 5:00 PM into the 5:00 PM batch (or pooling late orders together if no 5:00 PM order exists). Original breads still delay if the pooled Original count fills a full tray.'
-          : 'Scheduled as separate late pickup waves.',
+          ? 'Prioritizes minimizing extra buffer breads: late pickups bake after 5:00 PM in their own wave whenever doing so adds zero extra trays/buffer (including delaying full Original trays); otherwise they pool with the 5:00 PM batch to avoid extra breads.'
+          : 'Always scheduled as separate late pickup waves after 5:00 PM.',
     },
     {
       title: 'Cooling & Parallel Preheating',
@@ -1477,7 +1477,7 @@ function renderEquipmentConfigCard(state) {
           </label>
           <label class="checkbox-pill">
             <input type="checkbox" data-action="toggle-pool-late-pickups" ${equipment.poolLatePickupsAfter5pm !== false ? 'checked' : ''} />
-            Pool pickups after 5:00 PM with 5:00 PM batch (minimize extra buffer; delay full Original trays)
+            Late pickups after 5:00 PM: bake after 5:00 PM when zero extra buffer; otherwise pool with 5:00 PM
           </label>
         </div>
         <div class="field-card">

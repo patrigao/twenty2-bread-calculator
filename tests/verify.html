@@ -280,7 +280,8 @@
       const earlyIng = calculateIngredients(earlyState);
       assert('2:00 PM pickup (12 Orig + 12 Flav) does NOT delay Original (5pm-only rule)', !earlyIng.trayPlan.splitWaves);
 
-      // 8c: 5:00 PM (36 Flavored) + 6:00 PM (12 Original) -> pooled 4×12 (0 buffer!), AND since 12 Original fills a full tray, delays 1×12 Original!
+      // 8c: 5:00 PM (36 Flavored) + 6:00 PM (12 Original) -> separate waves have SAME 0 buffer & 4 trays!
+      // So 6:00 PM gets its own bake wave AFTER 5:00 PM (finishing packing at 5:45 PM) with 0 extra breads!
       const lateOrigState = createDefaultState();
       lateOrigState.boxes = [
         createBox({ id: 'f1', name: 'F1', size: 6, pickupTime: '2026-12-31T17:00', items: { hojicha: 6 } }),
@@ -293,9 +294,29 @@
         createBox({ id: 'l2', name: 'Late 2', size: 6, pickupTime: '2026-12-31T18:00', items: { original: 6 } }),
       ];
       const lateOrigIng = calculateIngredients(lateOrigState);
-      assert('6:00 PM Original (12) pooled with 5:00 PM Flavored (36) -> 0 buffer AND delays 1×12 full Original tray', lateOrigIng.bufferBreads === 0 && lateOrigIng.trayPlan.splitWaves && lateOrigIng.trayPlan.originalLayoutLabel === '1×12');
+      const lateOrigSched = calculateSchedule(lateOrigState, lateOrigIng);
+      const lateOrigBake = lateOrigSched.steps.find((s) => s.track === 'oven' && s.pickupBadge && s.pickupBadge.includes('6:00'));
+      const fivePmMs = parsePacificDateTimeMs('2026-12-31T17:00');
+      assert('6:00 PM Original (12) + 5:00 PM Flavored (36) -> 0 buffer, 2 waves, AND 6pm wave bakes AFTER 5:00 PM!', lateOrigIng.bufferBreads === 0 && lateOrigSched.multiPickup && lateOrigBake && lateOrigBake.startMs >= fivePmMs, JSON.stringify({ buf: lateOrigIng.bufferBreads, mp: lateOrigSched.multiPickup, start: lateOrigBake ? formatPacificClock(lateOrigBake.startMs) : null }));
 
-      // 8d: 5:00 PM (36 Flavored) + 6:00 PM (4 Original) -> pooled 2×12 + 2×9 = 42 (+2 buf = 6 Orig < 9), NO delay & min buffer
+      // 8d: 5:00 PM (22 breads) + 7:00 PM (18 breads: 10 Orig + 8 Flav) -> separate has SAME +2 buffer & 4 trays as pooled!
+      // So 7:00 PM bakes AFTER 5:00 PM (with 1×9 fresh Original delayed right before 6:45 PM packing)!
+      const late22and18 = createDefaultState();
+      late22and18.boxes = [
+        createBox({ id: 'a1', name: 'A1', size: 6, pickupTime: '2026-12-31T17:00', items: { hojicha: 6 } }),
+        createBox({ id: 'a2', name: 'A2', size: 6, pickupTime: '2026-12-31T17:00', items: { hojicha: 6 } }),
+        createBox({ id: 'a3', name: 'A3', size: 6, pickupTime: '2026-12-31T17:00', items: { ube: 6 } }),
+        createBox({ id: 'a4', name: 'A4', size: 4, pickupTime: '2026-12-31T17:00', items: { ube: 4 } }),
+        createBox({ id: 'b1', name: 'B1', size: 6, pickupTime: '2026-12-31T19:00', items: { original: 6 } }),
+        createBox({ id: 'b2', name: 'B2', size: 6, pickupTime: '2026-12-31T19:00', items: { original: 4, hojicha: 2 } }),
+        createBox({ id: 'b3', name: 'B3', size: 6, pickupTime: '2026-12-31T19:00', items: { milk_cream: 6 } }),
+      ];
+      const ing2218 = calculateIngredients(late22and18);
+      const sched2218 = calculateSchedule(late22and18, ing2218);
+      const sevenPmOrigBake = sched2218.steps.find((s) => s.id.startsWith('baking_orig_') && s.pickupBadge.includes('7:00'));
+      assert('22 @ 5pm + 18 @ 7pm -> +2 buffer (same as pooled), 7pm bakes AFTER 5pm with 1×9 fresh Original!', ing2218.bufferBreads === 2 && sched2218.multiPickup && sevenPmOrigBake && sevenPmOrigBake.startMs >= fivePmMs);
+
+      // 8e: 5:00 PM (36 Flavored) + 6:00 PM (4 Original) -> separate would add +5 buffer vs pooled +2, so pools into 5:00 PM!
       const lateSmallOrigState = createDefaultState();
       lateSmallOrigState.boxes = [
         createBox({ id: 'sf1', name: 'F1', size: 6, pickupTime: '2026-12-31T17:00', items: { hojicha: 6 } }),
@@ -307,7 +328,7 @@
         createBox({ id: 'sl1', name: 'Late Small', size: 4, pickupTime: '2026-12-31T18:00', items: { original: 4 } }),
       ];
       const lateSmallIng = calculateIngredients(lateSmallOrigState);
-      assert('6:00 PM Original (4) pooled with 5:00 PM Flavored (36) -> +2 buf (6 Orig < 9), no delay', lateSmallIng.bufferBreads === 2 && !lateSmallIng.trayPlan.splitWaves);
+      assert('6:00 PM Original (4) + 5:00 PM Flavored (36) -> pools into 5pm (+2 buf instead of +5), no delay', lateSmallIng.activePickups.length === 1 && lateSmallIng.bufferBreads === 2 && !lateSmallIng.trayPlan.splitWaves);
     }
 
     // Test 9: Hotplate PDF 2-column order ticket parser (exact text from today's drop PDF!)

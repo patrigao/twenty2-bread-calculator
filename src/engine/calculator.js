@@ -501,59 +501,132 @@ export function resolvePickupSummary(pickup, flavors, equipment, bufferFlavor) {
 
 /**
  * Groups individual boxes into bake/pickup waves by pickupTime.
- * When `poolLatePickupsAfter5pm` is enabled (default), any boxes with pickup times after 5:00 PM
- * on a date are pooled with the 5:00 PM batch (or pooled together at the earliest late time if
- * no 5:00 PM boxes exist on that date) to minimize extra buffer breads and oven rounds.
+ * When `poolLatePickupsAfter5pm` is enabled (default):
+ *   - Prioritizes strictly minimizing extra buffer breads & total trays.
+ *   - Allows late pickups (> 5:00 PM) to bake AFTER 5:00 PM at their own pickup time(s)
+ *     whenever doing so adds ZERO extra trays and ZERO extra buffer breads compared to pooling!
+ *   - Otherwise pools late pickups together (at earliest late time if zero extra breads, or into
+ *     5:00 PM) so we never bake extra breads just to separate late waves.
  */
 function getNormalizedPickups(state) {
   if (Array.isArray(state.boxes)) {
     const poolLate = state.equipment?.poolLatePickupsAfter5pm !== false;
-    const rawBoxes = state.boxes.map((b) => ({
-      box: b,
-      timeKey: b.pickupTime || state.targetFinish,
-      dateKey: (b.pickupTime || state.targetFinish || '').slice(0, 10),
-      mins: getMinutesFromTimePart(b.pickupTime || state.targetFinish),
-    }));
+    const allowedSizes = normalizeTraySizes(state.equipment?.traySizes);
+    const autoFill = state.equipment?.autoFillTrays !== false;
 
-    // Track per date whether a 5:00 PM wave exists and earliest >5:00 PM time
-    const has5pmByDate = new Set();
-    const earliestLateByDate = new Map();
-    for (const entry of rawBoxes) {
-      if (entry.mins === 17 * 60) {
-        has5pmByDate.add(entry.dateKey);
-      } else if (entry.mins > 17 * 60) {
-        const prev = earliestLateByDate.get(entry.dateKey);
-        if (!prev || entry.timeKey < prev) {
-          earliestLateByDate.set(entry.dateKey, entry.timeKey);
-        }
-      }
+    const countBoxesBreads = (boxList) =>
+      boxList.reduce((sum, b) => {
+        const sz = Number(b.size) === 4 ? 4 : 6;
+        const assigned = Object.values(b.items || {}).reduce(
+          (s, q) => s + Math.max(0, Math.floor(Number(q) || 0)),
+          0
+        );
+        return sum + Math.max(sz, assigned);
+      }, 0);
+
+    const byDate = new Map();
+    for (const box of state.boxes) {
+      const timeKey = box.pickupTime || state.targetFinish;
+      const dateKey = (timeKey || '').slice(0, 10);
+      if (!byDate.has(dateKey)) byDate.set(dateKey, []);
+      byDate.get(dateKey).push({
+        box,
+        timeKey,
+        mins: getMinutesFromTimePart(timeKey),
+      });
     }
 
     const groups = new Map();
-    for (const entry of rawBoxes) {
-      let bakeTimeKey = entry.timeKey;
-      if (poolLate && entry.mins > 17 * 60) {
-        bakeTimeKey = has5pmByDate.has(entry.dateKey)
-          ? `${entry.dateKey}T17:00`
-          : earliestLateByDate.get(entry.dateKey) || entry.timeKey;
+    const addToGroup = (timeKey, box) => {
+      if (!groups.has(timeKey)) groups.set(timeKey, []);
+      groups.get(timeKey).push(box);
+    };
+
+    for (const [dateKey, entries] of byDate.entries()) {
+      const earlyEntries = entries.filter((e) => e.mins < 17 * 60);
+      const fivePmEntries = entries.filter((e) => e.mins === 17 * 60);
+      const lateEntries = entries.filter((e) => e.mins > 17 * 60);
+
+      // Early (< 5:00 PM) boxes always stay at their own pickup time
+      for (const e of earlyEntries) addToGroup(e.timeKey, e.box);
+
+      if (!poolLate || lateEntries.length === 0) {
+        for (const e of fivePmEntries) addToGroup(e.timeKey, e.box);
+        for (const e of lateEntries) addToGroup(e.timeKey, e.box);
+        continue;
       }
-      if (!groups.has(bakeTimeKey)) {
-        groups.set(bakeTimeKey, []);
+
+      // Group late entries by their exact pickup time
+      const lateByTime = new Map();
+      for (const e of lateEntries) {
+        if (!lateByTime.has(e.timeKey)) lateByTime.set(e.timeKey, []);
+        lateByTime.get(e.timeKey).push(e.box);
       }
-      groups.get(bakeTimeKey).push(entry.box);
+      const lateTimeKeys = Array.from(lateByTime.keys()).sort();
+      const fivePmBoxes = fivePmEntries.map((e) => e.box);
+      const allLateBoxes = lateEntries.map((e) => e.box);
+
+      // Strict minimum trays & buffer if all >= 5:00 PM orders were pooled together
+      const pooledAllPlan = computeTrayPlan(
+        countBoxesBreads([...fivePmBoxes, ...allLateBoxes]),
+        allowedSizes,
+        autoFill
+      );
+
+      // Tier 1: Keep 5:00 PM and EVERY late pickup time separate (after 5:00 PM!) if zero extra trays & zero extra buffer
+      let t1Trays = 0;
+      let t1Buffer = 0;
+      if (fivePmBoxes.length > 0) {
+        const p5 = computeTrayPlan(countBoxesBreads(fivePmBoxes), allowedSizes, autoFill);
+        t1Trays += p5.trayCount;
+        t1Buffer += p5.bufferBreads;
+      }
+      for (const tk of lateTimeKeys) {
+        const pl = computeTrayPlan(countBoxesBreads(lateByTime.get(tk)), allowedSizes, autoFill);
+        t1Trays += pl.trayCount;
+        t1Buffer += pl.bufferBreads;
+      }
+
+      if (t1Trays <= pooledAllPlan.trayCount && t1Buffer <= pooledAllPlan.bufferBreads) {
+        for (const b of fivePmBoxes) addToGroup(`${dateKey}T17:00`, b);
+        for (const tk of lateTimeKeys) {
+          for (const b of lateByTime.get(tk)) addToGroup(tk, b);
+        }
+        continue;
+      }
+
+      // Tier 2: Keep 5:00 PM separate AND pool all > 5:00 PM late orders into earliest late time (still after 5:00 PM!)
+      if (fivePmBoxes.length > 0 && lateTimeKeys.length >= 2) {
+        const p5 = computeTrayPlan(countBoxesBreads(fivePmBoxes), allowedSizes, autoFill);
+        const pLateAll = computeTrayPlan(countBoxesBreads(allLateBoxes), allowedSizes, autoFill);
+        if (
+          p5.trayCount + pLateAll.trayCount <= pooledAllPlan.trayCount &&
+          p5.bufferBreads + pLateAll.bufferBreads <= pooledAllPlan.bufferBreads
+        ) {
+          for (const b of fivePmBoxes) addToGroup(`${dateKey}T17:00`, b);
+          const earliestLateKey = lateTimeKeys[0];
+          for (const b of allLateBoxes) addToGroup(earliestLateKey, b);
+          continue;
+        }
+      }
+
+      // Tier 3: Separating late orders would force extra buffer breads or extra trays -> pool into 5:00 PM (or earliest late time)
+      const targetKey = fivePmBoxes.length > 0 ? `${dateKey}T17:00` : lateTimeKeys[0];
+      for (const b of fivePmBoxes) addToGroup(targetKey, b);
+      for (const b of allLateBoxes) addToGroup(targetKey, b);
     }
 
     return Array.from(groups.entries())
       .map(([timeKey, boxes], idx) => {
         const ms = parseLocalDateTime(timeKey).getTime();
-        const lateCount = boxes.filter(
-          (b) => getMinutesFromTimePart(b.pickupTime || timeKey) > 17 * 60
+        const laterCount = boxes.filter(
+          (b) => getMinutesFromTimePart(b.pickupTime || timeKey) > getMinutesFromTimePart(timeKey)
         ).length;
         const label =
           boxes.length === 1 && boxes[0].name
             ? boxes[0].name
-            : lateCount > 0 && getMinutesFromTimePart(timeKey) === 17 * 60
-            ? `${boxes.length} boxes (incl. ${lateCount} late)`
+            : laterCount > 0
+            ? `${boxes.length} boxes (incl. ${laterCount} late)`
             : `${boxes.length} boxes`;
         return {
           id: `pickup_${idx + 1}_${ms}`,
