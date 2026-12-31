@@ -492,9 +492,9 @@ function renderControlsCard(state, ing, schedule, isReadOnly) {
             <input type="checkbox" data-action="toggle-auto-fill-trays" ${autoFill ? 'checked' : ''} ${dis} />
             Buffer to full trays (fewest trays, no partial trays)
           </label>
-          <label class="checkbox-pill" title="Delay Original breads only when they fill a full tray; mixed trays with flavored breads bake early so flavored breads cool">
+          <label class="checkbox-pill" title="Delay Original breads only for full pure-Original trays at 5:00 PM pickups; early/late pickups & mixed trays bake early">
             <input type="checkbox" data-action="toggle-bake-original-last" ${equipment.bakeOriginalLast !== false ? 'checked' : ''} ${dis} />
-            Delay full Original trays (bake freshest last)
+            Delay full Original trays (${equipment.delayOriginalAt5pmOnly !== false ? '5 PM only' : 'all pickups'})
           </label>
           <span class="field-help">${escapeHtml(traySummaryText)}</span>
         </div>
@@ -1256,12 +1256,108 @@ function renderIngredientsCard(state, ing, uiLocal, isReadOnly = false) {
 export function renderConfigView(state, highlightFlavorId) {
   return `
     <div class="config-stack">
+      ${renderPreferencesSummaryCard(state)}
       ${renderStepsConfigCard(state)}
       ${renderEquipmentConfigCard(state)}
       ${renderDoughConfigCard(state)}
       ${renderFlavorsConfigCard(state, highlightFlavorId)}
       ${renderBackupConfigCard()}
     </div>
+  `;
+}
+
+function renderPreferencesSummaryCard(state) {
+  const { doughRecipe, equipment, fermentation, steps, flavors } = state;
+  const stepMap = new Map(steps.map((s) => [s.id, s]));
+  const totalBaseDough = doughRecipe.ingredients.reduce((s, i) => s + (Number(i.gramsPerBase) || 0), 0);
+  const perBreadDough = (totalBaseDough / Math.max(1, doughRecipe.baseBatchSize || 8)).toFixed(1);
+  const traySizesStr = (equipment.traySizes || [9, 12]).join(' or ');
+  const bufferName = flavors.find((f) => f.id === equipment.bufferFlavorId)?.name || 'Original';
+  const whipStep = stepMap.get('whip_cream');
+  const coolStep = stepMap.get('cooling');
+  const proofStep = stepMap.get('final_proof');
+  const bakeStep = stepMap.get('baking');
+  const shapeStep = stepMap.get('shaping');
+  const fillStep = stepMap.get('filling');
+  const packStep = stepMap.get('packing');
+  const whipWhere =
+    whipStep?.anchor === 'before_bake'
+      ? 'in parallel during Final Proof (chilled until filling)'
+      : whipStep?.anchor === 'before_fill'
+      ? 'in parallel before Filling'
+      : 'sequentially';
+
+  const rules = [
+    {
+      title: 'Base Dough & Butter Core',
+      detail: `70g recipe (${perBreadDough}g raw dough per bread, scaled from ${doughRecipe.baseBatchSize} breads) + ${doughRecipe.saltedButterPerBread}g salted butter rolled inside each bread.`,
+    },
+    {
+      title: 'Whipped Cream Base & Flavors',
+      detail: `Cream flavors share one combined whipped cream base (heavy cream + condensed milk whipped together once) and divide by weight before folding in flavorings. Whipping (${whipStep?.baseMinutes ?? 45}m) runs ${whipWhere}.`,
+    },
+    {
+      title: 'Full-Tray Spacing & Auto-Buffering',
+      detail: `Allowed full-tray sizes: ${traySizesStr} breads/tray (${equipment.traysPerOvenLoad} tray/load, ${bakeStep?.baseMinutes ?? 30}m/round). ${
+        equipment.autoFillTrays !== false
+          ? `Prefers fewer trays total and automatically buffers extra breads (${bufferName}) so there are zero unfilled trays.`
+          : 'Auto-buffering is off (breads space evenly across the fewest trays).'
+      }`,
+    },
+    {
+      title: 'Fresh Original Delay (5:00 PM Only)',
+      detail:
+        equipment.bakeOriginalLast !== false
+          ? `Delays Original breads to bake last (overlapping filling & flavored packing, finishing right before final packing) ONLY when they fill a full pure-Original tray${
+              equipment.delayOriginalAt5pmOnly !== false ? ' at 5:00 PM pickups' : ''
+            }. Mixed trays with flavored breads always bake early so flavored breads can cool.`
+          : 'Disabled — all trays bake together in one wave.',
+    },
+    {
+      title: 'Late Pickups (After 5:00 PM)',
+      detail:
+        equipment.poolLatePickupsAfter5pm !== false
+          ? 'Orders with pickup times after 5:00 PM are pooled with the 5:00 PM batch (or pooled together if no 5:00 PM order exists) to minimize extra buffer breads and oven rounds; late pickups do not trigger delayed Original bakes.'
+          : 'Scheduled as separate late pickup waves.',
+    },
+    {
+      title: 'Cooling & Parallel Preheating',
+      detail: `Flavored breads cool for ${coolStep?.baseMinutes ?? 60}m (${((coolStep?.baseMinutes ?? 60) / 60).toFixed(1).replace(/\.0$/, '')}h) before filling. Oven preheat runs in parallel at the end of Final Proof.`,
+    },
+    {
+      title: 'Fermentation, Temp & Humidity',
+      detail: `Final proof baseline is ${proofStep?.baseMinutes ?? 150}m (${((proofStep?.baseMinutes ?? 150) / 60).toFixed(1)}h) at ${equipment.referenceTempF}°F, ${equipment.referenceHumidityPct ?? 60}% RH, 100% yeast (auto-scaled when enabled). Overnight mode defaults to 25% yeast + ${fermentation.overnightChillHours}h fridge chill + ${fermentation.overnightWarmupMinutes}m morning warm-up.`,
+    },
+    {
+      title: 'Batch-Scaled Step Durations',
+      detail: `Mixing ${stepMap.get('mixing')?.baseMinutes ?? 15}m/mixer batch · Bulk rise ${stepMap.get('bulk_rise')?.baseMinutes ?? 60}m fixed · Shaping ${shapeStep?.baseMinutes ?? 60}m/${shapeStep?.referenceBatch ?? 48} breads · Filling ${fillStep?.baseMinutes ?? 30}m/${fillStep?.referenceBatch ?? 48} filled · Packing ${packStep?.baseMinutes ?? 15}m/${packStep?.referenceBatch ?? 48} breads.`,
+    },
+    {
+      title: 'Orders, Timezone & Daily History',
+      detail: `Boxes of 4 or 6 breads (manual or Hotplate CSV upload), all times in PST (America/Los_Angeles) defaulting to 5:00 PM today. Each bake day saves separately to disk (data/days/YYYY-MM-DD.json) with a frozen recipe & timing snapshot for historical reference.`,
+    },
+  ];
+
+  return `
+    <section class="card">
+      <div class="card-header">
+        <div>
+          <h2 class="card-title">Active Baking Rules &amp; Preferences Reference</h2>
+          <p class="card-subtitle">Live summary of all bakery rules and preferences currently driving the calculator and schedule. Edit any parameter below.</p>
+        </div>
+      </div>
+      <div class="prefs-ref-grid">
+        ${rules
+          .map(
+            (r) => `
+            <div class="prefs-ref-item">
+              <div class="prefs-ref-title">${escapeHtml(r.title)}</div>
+              <div class="prefs-ref-detail">${escapeHtml(r.detail)}</div>
+            </div>`
+          )
+          .join('')}
+      </div>
+    </section>
   `;
 }
 
@@ -1365,7 +1461,15 @@ function renderEquipmentConfigCard(state) {
           </label>
           <label class="checkbox-pill">
             <input type="checkbox" data-action="toggle-bake-original-last" ${equipment.bakeOriginalLast !== false ? 'checked' : ''} />
-            Delay full Original trays (bake freshest last; mixed trays bake early)
+            Delay full Original trays (mixed trays bake early)
+          </label>
+          <label class="checkbox-pill">
+            <input type="checkbox" data-action="toggle-delay-5pm-only" ${equipment.delayOriginalAt5pmOnly !== false ? 'checked' : ''} />
+            Apply fresh Original delay to 5:00 PM pickups only
+          </label>
+          <label class="checkbox-pill">
+            <input type="checkbox" data-action="toggle-pool-late-pickups" ${equipment.poolLatePickupsAfter5pm !== false ? 'checked' : ''} />
+            Pool pickups after 5:00 PM with 5:00 PM batch (minimize extra buffer)
           </label>
         </div>
         <div class="field-card">

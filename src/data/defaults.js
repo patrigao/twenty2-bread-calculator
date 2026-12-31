@@ -3,7 +3,7 @@
 
 import { getDefaultPacificFinishDateTimeLocal } from '../engine/time.js';
 
-export const SCHEMA_VERSION = 7;
+export const SCHEMA_VERSION = 8;
 
 export const DEFAULT_DOUGH_RECIPE = {
   name: '70g Salt Bread Dough',
@@ -157,15 +157,17 @@ export const DEFAULT_FLAVORS = [
 ];
 
 export const DEFAULT_EQUIPMENT = {
-  traySizes: [9, 12],        // allowed full-tray sizes (optimizer prefers fewer trays, then smallest buffer)
-  autoFillTrays: true,       // buffer extra breads so every tray is completely full
-  bakeOriginalLast: true,    // bake flavored first (to cool/fill) and Original last right before packing
-  bufferFlavorId: 'original',// which flavor receives any extra buffer breads
-  traysPerOvenLoad: 1,       // how many trays bake simultaneously
-  mixerMaxBreads: 0,         // 0 = no split (single mixer batch); >0 splits dough & scales mixing
-  referenceTempF: 73,        // baseline ambient temperature for the 2.5h final proof
-  referenceHumidityPct: 60,  // baseline relative humidity (% RH) for the 2.5h final proof
-  bakeTempF: 400,            // informational oven temp shown in schedule
+  traySizes: [9, 12],             // allowed full-tray sizes (optimizer prefers fewer trays, then smallest buffer)
+  autoFillTrays: true,            // buffer extra breads so every tray is completely full
+  bakeOriginalLast: true,         // delay full pure-Original trays to bake right before packing
+  delayOriginalAt5pmOnly: true,   // apply fresh-Original delay ONLY to 5:00 PM pickups
+  poolLatePickupsAfter5pm: true,  // pool orders after 5:00 PM into the 5:00 PM batch to minimize extra buffer breads
+  bufferFlavorId: 'original',     // which flavor receives any extra buffer breads
+  traysPerOvenLoad: 1,            // how many trays bake simultaneously
+  mixerMaxBreads: 0,              // 0 = no split (single mixer batch); >0 splits dough & scales mixing
+  referenceTempF: 73,             // baseline ambient temperature for the 2.5h final proof
+  referenceHumidityPct: 60,       // baseline relative humidity (% RH) for the 2.5h final proof
+  bakeTempF: 400,                 // informational oven temp shown in schedule
 };
 
 export const DEFAULT_FERMENTATION = {

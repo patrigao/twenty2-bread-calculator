@@ -273,7 +273,8 @@ export function computeWaveTrayPlan(
   rawTraySizes,
   autoFillTrays = true,
   bakeOriginalLast = true,
-  bufferFlavorIsPlain = true
+  bufferFlavorIsPlain = true,
+  maxDelayablePlain = null
 ) {
   const allowedSizes = normalizeTraySizes(rawTraySizes);
   const targetTotal = filledTarget + plainTarget;
@@ -296,8 +297,12 @@ export function computeWaveTrayPlan(
   const plan = computeTrayPlan(targetTotal, allowedSizes, autoFillTrays);
   const effectivePlain = plainTarget + (bufferFlavorIsPlain ? plan.bufferBreads : 0);
   const effectiveFilled = filledTarget + (bufferFlavorIsPlain ? 0 : plan.bufferBreads);
+  const delayableBudget =
+    maxDelayablePlain === null || maxDelayablePlain === undefined
+      ? effectivePlain
+      : Math.min(effectivePlain, Math.max(0, maxDelayablePlain + (bufferFlavorIsPlain ? plan.bufferBreads : 0)));
 
-  if (!bakeOriginalLast || effectiveFilled <= 0 || effectivePlain <= 0) {
+  if (!bakeOriginalLast || effectiveFilled <= 0 || delayableBudget <= 0) {
     const isPlainOnly = effectiveFilled <= 0;
     return {
       ...plan,
@@ -315,7 +320,7 @@ export function computeWaveTrayPlan(
   const { originalTrays, flavoredTrays } = pickBestPureOriginalTrays(
     plan.trays,
     allowedSizes,
-    effectivePlain
+    delayableBudget
   );
 
   const splitWaves = originalTrays.length > 0 && flavoredTrays.length > 0;
@@ -352,8 +357,18 @@ export function computeMixerSplit(totalBreads, mixerMaxBreads) {
   return { batchCount, sizes };
 }
 
+function getMinutesFromTimePart(dateTimeStr) {
+  const [, timePart = '17:00'] = String(dateTimeStr || '').split('T');
+  const [hh, mm] = timePart.split(':').map(Number);
+  return (Number.isFinite(hh) ? hh : 17) * 60 + (Number.isFinite(mm) ? mm : 0);
+}
+
+function isFivePmTime(dateTimeStr) {
+  return getMinutesFromTimePart(dateTimeStr) === 17 * 60;
+}
+
 /**
- * Resolves a single pickup's flavor counts, 4/6-pack box counts, and tray plan.
+ * Resolves a single pickup wave's flavor counts, 4/6-pack box counts, and tray plan.
  */
 export function resolvePickupSummary(pickup, flavors, equipment, bufferFlavor) {
   const countsByFlavor = {};
@@ -364,6 +379,8 @@ export function resolvePickupSummary(pickup, flavors, equipment, bufferFlavor) {
   let explicitBoxCapacity = 0;
   let incompleteBoxes = 0;
   let unassignedBreads = 0;
+  let fivePmPlainBreads = 0;
+  let latePooledBoxes = 0;
 
   if (pickup.entryMode === 'boxes') {
     const boxes = Array.isArray(pickup.boxes) ? pickup.boxes : [];
@@ -373,19 +390,28 @@ export function resolvePickupSummary(pickup, flavors, equipment, bufferFlavor) {
       else sixPacks += 1;
       explicitBoxCapacity += sz;
 
+      const boxIs5pm = isFivePmTime(box.pickupTime || pickup.finishTime);
+      if (getMinutesFromTimePart(box.pickupTime || pickup.finishTime) > 17 * 60) {
+        latePooledBoxes += 1;
+      }
+
       let assigned = 0;
+      let boxPlain = 0;
       const items = box.items || {};
       for (const f of flavors) {
         const q = Math.max(0, Math.floor(Number(items[f.id]) || 0));
         countsByFlavor[f.id] += q;
         assigned += q;
+        if (!f.needsFilling) boxPlain += q;
       }
       if (assigned < sz) {
         unassignedBreads += sz - assigned;
         incompleteBoxes += 1;
+        if (boxIs5pm) boxPlain += sz - assigned;
       } else if (assigned > sz) {
         incompleteBoxes += 1;
       }
+      if (boxIs5pm) fivePmPlainBreads += boxPlain;
     }
   } else {
     fourPacks = Math.max(0, Math.floor(Number(pickup.boxCounts?.four) || 0));
@@ -393,7 +419,9 @@ export function resolvePickupSummary(pickup, flavors, equipment, bufferFlavor) {
     explicitBoxCapacity = fourPacks * 4 + sixPacks * 6;
     const rawCounts = pickup.batchCounts || {};
     for (const f of flavors) {
-      countsByFlavor[f.id] = Math.max(0, Math.floor(Number(rawCounts[f.id]) || 0));
+      const q = Math.max(0, Math.floor(Number(rawCounts[f.id]) || 0));
+      countsByFlavor[f.id] = q;
+      if (!f.needsFilling && isFivePmTime(pickup.finishTime)) fivePmPlainBreads += q;
     }
   }
 
@@ -406,10 +434,15 @@ export function resolvePickupSummary(pickup, flavors, equipment, bufferFlavor) {
     if (f.needsFilling) targetFilled += c;
     else targetPlain += c;
   }
-  // Count unassigned box slots toward dough/butter/trays so freshly imported CSV boxes
-  // immediately produce an accurate dough & bake schedule while flavors are being entered!
   const targetBreads = assignedTargetBreads + unassignedBreads;
   const targetPlainWithUnassigned = targetPlain + unassignedBreads;
+
+  // Apply fresh-Original delay ONLY to 5:00 PM pickups when delayOriginalAt5pmOnly is enabled!
+  const delayAt5pmOnly = equipment.delayOriginalAt5pmOnly !== false;
+  const waveIs5pm = isFivePmTime(pickup.finishTime);
+  const allowOriginalDelay =
+    equipment.bakeOriginalLast !== false && (!delayAt5pmOnly || waveIs5pm);
+  const maxDelayablePlain = delayAt5pmOnly ? fivePmPlainBreads : null;
 
   const bufferFlavorIsPlain = bufferFlavor ? !bufferFlavor.needsFilling : true;
   const trayPlan = computeWaveTrayPlan(
@@ -417,8 +450,9 @@ export function resolvePickupSummary(pickup, flavors, equipment, bufferFlavor) {
     targetPlainWithUnassigned,
     equipment.traySizes,
     equipment.autoFillTrays !== false,
-    equipment.bakeOriginalLast !== false,
-    bufferFlavorIsPlain
+    allowOriginalDelay,
+    bufferFlavorIsPlain,
+    maxDelayablePlain
   );
 
   // Effective baked counts including any tray buffer for this pickup
@@ -460,6 +494,8 @@ export function resolvePickupSummary(pickup, flavors, equipment, bufferFlavor) {
     countsByFlavor,
     bakedByFlavor,
     unassignedBreads,
+    latePooledBoxes,
+    waveIs5pm,
     targetBreads,
     targetFilled,
     targetPlain,
@@ -473,26 +509,60 @@ export function resolvePickupSummary(pickup, flavors, equipment, bufferFlavor) {
 }
 
 /**
- * Groups individual boxes (each with a name, size 4/6, pickupTime, and individual breads)
- * into pickup waves by pickupTime. Falls back to legacy batchCounts if boxes is absent.
+ * Groups individual boxes into bake/pickup waves by pickupTime.
+ * When `poolLatePickupsAfter5pm` is enabled (default), any boxes with pickup times after 5:00 PM
+ * on a date are pooled with the 5:00 PM batch (or pooled together at the earliest late time if
+ * no 5:00 PM boxes exist on that date) to minimize extra buffer breads and oven rounds.
  */
 function getNormalizedPickups(state) {
   if (Array.isArray(state.boxes)) {
-    const groups = new Map();
-    for (const box of state.boxes) {
-      const timeKey = box.pickupTime || state.targetFinish;
-      if (!groups.has(timeKey)) {
-        groups.set(timeKey, []);
+    const poolLate = state.equipment?.poolLatePickupsAfter5pm !== false;
+    const rawBoxes = state.boxes.map((b) => ({
+      box: b,
+      timeKey: b.pickupTime || state.targetFinish,
+      dateKey: (b.pickupTime || state.targetFinish || '').slice(0, 10),
+      mins: getMinutesFromTimePart(b.pickupTime || state.targetFinish),
+    }));
+
+    // Track per date whether a 5:00 PM wave exists and earliest >5:00 PM time
+    const has5pmByDate = new Set();
+    const earliestLateByDate = new Map();
+    for (const entry of rawBoxes) {
+      if (entry.mins === 17 * 60) {
+        has5pmByDate.add(entry.dateKey);
+      } else if (entry.mins > 17 * 60) {
+        const prev = earliestLateByDate.get(entry.dateKey);
+        if (!prev || entry.timeKey < prev) {
+          earliestLateByDate.set(entry.dateKey, entry.timeKey);
+        }
       }
-      groups.get(timeKey).push(box);
+    }
+
+    const groups = new Map();
+    for (const entry of rawBoxes) {
+      let bakeTimeKey = entry.timeKey;
+      if (poolLate && entry.mins > 17 * 60) {
+        bakeTimeKey = has5pmByDate.has(entry.dateKey)
+          ? `${entry.dateKey}T17:00`
+          : earliestLateByDate.get(entry.dateKey) || entry.timeKey;
+      }
+      if (!groups.has(bakeTimeKey)) {
+        groups.set(bakeTimeKey, []);
+      }
+      groups.get(bakeTimeKey).push(entry.box);
     }
 
     return Array.from(groups.entries())
       .map(([timeKey, boxes], idx) => {
         const ms = parseLocalDateTime(timeKey).getTime();
+        const lateCount = boxes.filter(
+          (b) => getMinutesFromTimePart(b.pickupTime || timeKey) > 17 * 60
+        ).length;
         const label =
           boxes.length === 1 && boxes[0].name
             ? boxes[0].name
+            : lateCount > 0 && isFivePmTime(timeKey)
+            ? `${boxes.length} boxes (incl. ${lateCount} late)`
             : `${boxes.length} boxes`;
         return {
           id: `pickup_${idx + 1}_${ms}`,
@@ -1146,7 +1216,11 @@ export function calculateSchedule(state, ingredientSummary) {
             trayPlan.plainOnFlavoredWave > 0
           ) {
             const minTray = trayPlan.allowedSizes[0];
-            customNotes = `${trayPlan.plainOnFlavoredWave} Original ${trayPlan.plainOnFlavoredWave === 1 ? 'bread shares' : 'breads share'} a tray with flavored breads (< ${minTray} full tray), so all trays bake early enough for flavored breads to cool.`;
+            if (equipment.delayOriginalAt5pmOnly !== false && !onlyPickup.waveIs5pm) {
+              customNotes = `Fresh Original delay applies to 5:00 PM pickups only, so all trays bake together for this pickup.`;
+            } else {
+              customNotes = `${trayPlan.plainOnFlavoredWave} Original ${trayPlan.plainOnFlavoredWave === 1 ? 'bread shares' : 'breads share'} a tray with flavored breads (< ${minTray} full tray), so all trays bake early enough for flavored breads to cool.`;
+            }
           }
           if (step.id === 'final_proof') {
             const humTip = getHumidityTip(

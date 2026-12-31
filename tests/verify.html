@@ -247,6 +247,53 @@
       assert('40 unassigned CSV breads calculate 40 target + 2 buffer = 42 baked across 2×12 + 2×9', ing.targetBreads === 40 && ing.unassignedBreads === 40 && ing.bufferBreads === 2 && ing.totalBreads === 42 && ing.trayPlan.layoutLabel === '2×12 + 2×9');
     }
 
+    // Test 8: Original delay applies ONLY to 5:00 PM pickups; orders after 5:00 PM pool with 5:00 PM to minimize buffer
+    {
+      // 8a: 40 breads at 5:00 PM + 4 breads at 6:00 PM pool into 44 -> 3×12 + 1×9 = 45 (+1 buffer, 4 trays total!)
+      const state = createDefaultState();
+      state.boxes = [
+        createBox({ id: 'p5_1', name: 'A', size: 6, pickupTime: '2026-12-31T17:00', items: { hojicha: 6 } }),
+        createBox({ id: 'p5_2', name: 'B', size: 6, pickupTime: '2026-12-31T17:00', items: { hojicha: 6 } }),
+        createBox({ id: 'p5_3', name: 'C', size: 6, pickupTime: '2026-12-31T17:00', items: { ube: 6 } }),
+        createBox({ id: 'p5_4', name: 'D', size: 6, pickupTime: '2026-12-31T17:00', items: { ube: 6 } }),
+        createBox({ id: 'p5_5', name: 'E', size: 6, pickupTime: '2026-12-31T17:00', items: { original: 6 } }),
+        createBox({ id: 'p5_6', name: 'F', size: 6, pickupTime: '2026-12-31T17:00', items: { original: 6 } }),
+        createBox({ id: 'p5_7', name: 'G', size: 4, pickupTime: '2026-12-31T17:00', items: { milk_cream: 4 } }),
+        createBox({ id: 'p6_1', name: 'Late Customer', size: 4, pickupTime: '2026-12-31T18:00', items: { original: 4 } }),
+      ];
+      const ing = calculateIngredients(state);
+      const sched = calculateSchedule(state, ing);
+      assert('6:00 PM (4 breads) pools into 5:00 PM (40 breads) -> 45 baked (+1 buf, 4 trays, 1 wave)', ing.activePickups.length === 1 && ing.totalBreads === 45 && ing.bufferBreads === 1 && ing.trayPlan.trayCount === 4, JSON.stringify({ p: ing.activePickups.length, tot: ing.totalBreads, buf: ing.bufferBreads, tr: ing.trayPlan.trayCount }));
+      // 12 Original at 5pm (+1 buf = 13) -> delays 1×12 pure Original for 5pm; late 4 Original stay in Wave 1!
+      assert('5:00 PM Original (12) still delays 1×12 fresh while late 6pm Original bakes early', sched.splitWaves === true && ing.trayPlan.originalLayoutLabel === '1×12');
+
+      // 8b: Early 2:00 PM pickup (12 Original + 12 Flavored) does NOT delay Original
+      const earlyState = createDefaultState();
+      earlyState.boxes = [
+        createBox({ id: 'e1', name: 'E1', size: 6, pickupTime: '2026-12-31T14:00', items: { original: 6 } }),
+        createBox({ id: 'e2', name: 'E2', size: 6, pickupTime: '2026-12-31T14:00', items: { original: 6 } }),
+        createBox({ id: 'e3', name: 'E3', size: 6, pickupTime: '2026-12-31T14:00', items: { hojicha: 6 } }),
+        createBox({ id: 'e4', name: 'E4', size: 6, pickupTime: '2026-12-31T14:00', items: { ube: 6 } }),
+      ];
+      const earlyIng = calculateIngredients(earlyState);
+      assert('2:00 PM pickup (12 Orig + 12 Flav) does NOT delay Original (5pm-only rule)', !earlyIng.trayPlan.splitWaves);
+
+      // 8c: 5:00 PM (36 Flavored) + 6:00 PM (12 Original) -> pooled 4×12, NO Original delay because Original is for 6pm!
+      const lateOrigState = createDefaultState();
+      lateOrigState.boxes = [
+        createBox({ id: 'f1', name: 'F1', size: 6, pickupTime: '2026-12-31T17:00', items: { hojicha: 6 } }),
+        createBox({ id: 'f2', name: 'F2', size: 6, pickupTime: '2026-12-31T17:00', items: { hojicha: 6 } }),
+        createBox({ id: 'f3', name: 'F3', size: 6, pickupTime: '2026-12-31T17:00', items: { ube: 6 } }),
+        createBox({ id: 'f4', name: 'F4', size: 6, pickupTime: '2026-12-31T17:00', items: { ube: 6 } }),
+        createBox({ id: 'f5', name: 'F5', size: 6, pickupTime: '2026-12-31T17:00', items: { milk_cream: 6 } }),
+        createBox({ id: 'f6', name: 'F6', size: 6, pickupTime: '2026-12-31T17:00', items: { milk_cream: 6 } }),
+        createBox({ id: 'l1', name: 'Late 1', size: 6, pickupTime: '2026-12-31T18:00', items: { original: 6 } }),
+        createBox({ id: 'l2', name: 'Late 2', size: 6, pickupTime: '2026-12-31T18:00', items: { original: 6 } }),
+      ];
+      const lateOrigIng = calculateIngredients(lateOrigState);
+      assert('6:00 PM Original (12) pooled with 5:00 PM Flavored (36) -> 0 buffer, NO Original delay', lateOrigIng.bufferBreads === 0 && !lateOrigIng.trayPlan.splitWaves);
+    }
+
     const passed = results.filter((r) => r.pass).length;
     const summaryEl = document.getElementById('summary');
     summaryEl.innerHTML = passed === results.length

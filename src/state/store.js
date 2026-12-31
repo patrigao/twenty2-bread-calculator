@@ -28,6 +28,12 @@ function migrateState(parsed) {
   if (typeof mergedEquipment.bakeOriginalLast !== 'boolean') {
     mergedEquipment.bakeOriginalLast = true;
   }
+  if (typeof mergedEquipment.delayOriginalAt5pmOnly !== 'boolean') {
+    mergedEquipment.delayOriginalAt5pmOnly = true;
+  }
+  if (typeof mergedEquipment.poolLatePickupsAfter5pm !== 'boolean') {
+    mergedEquipment.poolLatePickupsAfter5pm = true;
+  }
   delete mergedEquipment.traySize;
 
   let targetFinish = parsed.targetFinish || fallback.targetFinish;

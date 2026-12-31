@@ -758,6 +758,20 @@ root.addEventListener('change', (e) => {
     return;
   }
 
+  if (action === 'toggle-delay-5pm-only') {
+    store.update((s) => {
+      s.equipment.delayOriginalAt5pmOnly = el.checked;
+    });
+    return;
+  }
+
+  if (action === 'toggle-pool-late-pickups') {
+    store.update((s) => {
+      s.equipment.poolLatePickupsAfter5pm = el.checked;
+    });
+    return;
+  }
+
   if (action === 'set-buffer-flavor') {
     store.update((s) => {
       s.equipment.bufferFlavorId = el.value;
