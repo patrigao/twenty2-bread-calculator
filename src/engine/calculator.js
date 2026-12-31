@@ -1205,7 +1205,7 @@ export function calculateSchedule(state, ingredientSummary) {
     if (def.anchor === 'before_bake') {
       if (bakeStep) {
         endMs = bakeStep.startMs;
-        anchorLabel = 'Before Baking';
+        anchorLabel = def.id === 'whip_cream' ? 'During Final Proof' : 'Before Baking';
       } else if (coolStep) {
         endMs = coolStep.startMs;
         anchorLabel = 'Before Cooling';
@@ -1492,7 +1492,7 @@ function calculateSplitWaveSchedule(
 
     if (step.anchor === 'before_bake') {
       endMs = bakeFlavStartMs;
-      anchorLabel = 'Before Flavored Bake';
+      anchorLabel = step.id === 'whip_cream' ? 'During Final Proof' : 'Before Flavored Bake';
     } else if (step.anchor === 'before_fill') {
       endMs = fillStep ? fillStep.startMs : packFlavStep ? packFlavStep.startMs : packOrigStartMs;
       anchorLabel = 'Ready for Filling';
@@ -1895,7 +1895,10 @@ function calculateMultiPickupSchedule(state, ingredientSummary, traysPerOvenLoad
 
     if (step.anchor === 'before_bake') {
       endMs = earliestBakeStartMs;
-      anchorLabel = 'Before First Bake';
+      anchorLabel = step.id === 'whip_cream' ? 'During Final Proof' : 'Before First Bake';
+      if (step.id === 'whip_cream') {
+        notes = 'Whip full cream base during final proof for all pickups, fold in flavorings, and chill until filling.';
+      }
     } else if (step.anchor === 'before_fill') {
       endMs = Number.isFinite(earliestFillStartMs) ? earliestFillStartMs : earliestFinishMs;
       anchorLabel = 'Before First Filling';

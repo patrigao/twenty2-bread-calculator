@@ -3,7 +3,7 @@
 
 import { getDefaultPacificFinishDateTimeLocal } from '../engine/time.js';
 
-export const SCHEMA_VERSION = 6;
+export const SCHEMA_VERSION = 7;
 
 export const DEFAULT_DOUGH_RECIPE = {
   name: '70g Salt Bread Dough',
@@ -285,9 +285,9 @@ export const DEFAULT_STEPS = [
     scalingMode: 'fixed',
     referenceBatch: 48,
     minMinutes: 10,
-    anchor: 'before_fill', // Parallel during Baking / Cooling
+    anchor: 'before_bake', // Parallel during Final Proof (before Baking)
     requiresCream: true,
-    notes: 'Whip full heavy cream + condensed milk base at once, then divide and fold in flavorings. Runs in parallel during baking.',
+    notes: 'Whip full heavy cream + condensed milk base during final proof, fold in flavorings, and chill until filling.',
   },
   {
     id: 'filling',

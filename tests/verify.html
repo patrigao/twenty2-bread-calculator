@@ -123,6 +123,7 @@
 
       assert('Split-wave active on 36F + 12O', sched.splitWaves === true && !sched.multiPickup);
       assert('Cool Flavored = 60m (1 hour)', byId.cooling.duration === 60);
+      assert('Whip Cream runs during Final Proof (ends at Bake Flavored start)', byId.whip_cream.endMs === byId.baking_flavored.startMs && byId.whip_cream.overlapsWith.includes('Final Proof'));
       assert('Bake Original ends right at Pack Original start (4:56 PM)', byId.baking_original.endMs === byId.packing_original.startMs);
       assert('Bake Original overlaps with Fill & Pack Flavored', byId.baking_original.overlapsWith.includes('Pipe & Fill Flavored Breads'));
       assert('Split-wave saves 100m total', sched.timeSavedMinutes === 100, `got ${sched.timeSavedMinutes}`);

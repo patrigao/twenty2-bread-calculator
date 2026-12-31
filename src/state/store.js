@@ -43,6 +43,14 @@ function migrateState(parsed) {
       cool.baseMinutes = 60;
     }
   }
+  if (prevVersion < 7) {
+    const whip = mergedSteps.find((s) => s.id === 'whip_cream');
+    if (whip && whip.anchor === 'before_fill') {
+      whip.anchor = 'before_bake';
+      whip.notes =
+        'Whip full heavy cream + condensed milk base during final proof, fold in flavorings, and chill until filling.';
+    }
+  }
 
   const mergedFlavors =
     Array.isArray(parsed.flavors) && parsed.flavors.length > 0 ? parsed.flavors : fallback.flavors;

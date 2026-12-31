@@ -35,7 +35,7 @@ const SCALING_LABELS = {
 
 const ANCHOR_LABELS = {
   dough_chain: 'Main Sequential Chain',
-  before_bake: 'Parallel · End at Baking',
+  before_bake: 'Parallel · During Final Proof (end at Bake)',
   before_fill: 'Parallel · End at Filling',
 };
 
