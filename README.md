@@ -18,13 +18,18 @@ An interactive web app for calculating scaled salt bread ingredient weights and 
   - Supports **Same-Day** (100% yeast, 73°F baseline with optional temp/yeast proof auto-scaling), **Overnight** (25% yeast cold proof + morning warm-up), and **Custom** fermentation modes.
 - **Fully Configurable & Offline-Ready**: Every recipe, flavor, equipment setting, and step timing/scaling rule can be customized and saved in `localStorage` (with JSON export/import, clipboard bake sheet copy, and print stylesheet). Zero build step required — deploy directly to GitHub Pages.
 
-## Running Locally
+## Running Locally & Over Home Wi-Fi (with Disk Persistence)
 
-Because the app uses native ES Modules (`<script type="module">`), serve the folder with any static HTTP server (or enable GitHub Pages on the `main` branch):
+Double-click **`start-server.bat`** (or run `powershell -ExecutionPolicy Bypass -File .\server.ps1` from this folder):
 
-```bash
-# Example with Python, Node, or VS Code Live Server
-npx serve .
+- Serves the app on **this computer** at `http://localhost:8765` and on **other devices on the same Wi-Fi** at `http://<your-PC-LAN-IP>:8765` (printed when the server starts).
+- Automatically saves all recipes, custom flavors, batch counts, and timing settings directly to **`data/state.json`** on disk so every device on your Wi-Fi stays in sync!
+- If other Wi-Fi devices cannot connect, allow TCP port `8765` in Windows Defender Firewall (run once in an Administrator PowerShell):
+
+```powershell
+New-NetFirewallRule -DisplayName "twenty2 Bread Planner (TCP 8765)" -Direction Inbound -Protocol TCP -LocalPort 8765 -Action Allow
 ```
 
-Then open `index.html` in your browser. To run the calculation verification suite, open `tests/verify.html`.
+### Static Hosting (GitHub Pages)
+
+Because the app uses native ES Modules (`<script type="module">`) and gracefully falls back to `localStorage` when `/api/state` is unavailable, it also runs directly on GitHub Pages with zero build step. To run the calculation verification suite, open `tests/verify.html`.

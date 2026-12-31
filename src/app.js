@@ -12,6 +12,7 @@ const tabPlannerBtn = document.getElementById('tab-planner');
 const tabConfigBtn = document.getElementById('tab-config');
 const copyBtn = document.getElementById('btn-copy-sheet');
 const printBtn = document.getElementById('btn-print-sheet');
+const storagePillEl = document.getElementById('storage-pill');
 
 const uiLocal = {
   viewPerMixerBatch: false,
@@ -45,6 +46,38 @@ function render() {
 }
 
 store.subscribe(render);
+
+if (storagePillEl) {
+  store.subscribeStatus((st) => {
+    storagePillEl.classList.remove('is-disk', 'is-saving', 'is-error');
+    if (st.mode === 'disk') {
+      const lanInfo = st.lanUrls?.length ? ` · Wi-Fi: ${st.lanUrls.join(', ')}` : '';
+      if (st.error) {
+        storagePillEl.classList.add('is-error');
+        storagePillEl.textContent = 'Save error';
+        storagePillEl.title = st.error;
+      } else if (st.saving) {
+        storagePillEl.classList.add('is-disk', 'is-saving');
+        storagePillEl.textContent = 'Saving to disk…';
+        storagePillEl.title = `Writing to data/state.json${lanInfo}`;
+      } else {
+        storagePillEl.classList.add('is-disk');
+        storagePillEl.textContent = 'Saved to disk';
+        storagePillEl.title = `Persisted to data/state.json${lanInfo} (click to sync from disk)`;
+      }
+    } else {
+      storagePillEl.textContent = 'Browser storage';
+      storagePillEl.title = 'Saved locally in this browser (no disk server detected)';
+    }
+  });
+
+  storagePillEl.addEventListener('click', async () => {
+    if (store.getStorageStatus().mode === 'disk') {
+      await store.pullFromDisk();
+      showToast('Synced latest data from disk');
+    }
+  });
+}
 
 // Top-level navigation tabs
 for (const btn of [tabPlannerBtn, tabConfigBtn]) {

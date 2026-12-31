@@ -165,6 +165,59 @@ textarea {
   gap: 8px;
 }
 
+.storage-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 600;
+  background: var(--bg-subtle);
+  border: 1px solid var(--border);
+  color: var(--ink-secondary);
+  white-space: nowrap;
+}
+
+.storage-pill::before {
+  content: '';
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--ink-muted);
+}
+
+.storage-pill.is-disk {
+  background: var(--success-soft);
+  border-color: #bfe0cb;
+  color: #28573e;
+  cursor: pointer;
+}
+
+.storage-pill.is-disk::before {
+  background: var(--success);
+}
+
+.storage-pill.is-saving {
+  background: var(--warning-soft);
+  border-color: #f0cca0;
+  color: #8f4a0d;
+}
+
+.storage-pill.is-saving::before {
+  background: var(--accent);
+}
+
+.storage-pill.is-error {
+  background: var(--danger-soft);
+  border-color: #f0c2c2;
+  color: var(--danger);
+}
+
+.storage-pill.is-error::before {
+  background: var(--danger);
+}
+
 /* Buttons */
 .btn {
   display: inline-flex;
