@@ -58,7 +58,9 @@ export function buildBakeSheetText(state, ing, schedule) {
           .filter(([, q]) => q > 0)
           .map(([fid, q]) => `${q}× ${flavorNameById.get(fid) || fid}`)
           .join(', ');
-        lines.push(`[ ] ${box.name || 'Box'} [${box.size}-pk]: ${itemsStr || 'Empty'}`);
+        const ord = box.orderNumber ? ` ${box.orderNumber}` : '';
+        const note = box.notes ? ` — Note: ${box.notes}` : '';
+        lines.push(`[ ] ${box.name || 'Box'}${ord} [${box.size}-pk]: ${itemsStr || 'Unassigned'}${note}`);
       }
     }
     lines.push('');

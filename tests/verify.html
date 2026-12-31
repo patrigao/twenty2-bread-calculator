@@ -23,6 +23,7 @@
       computeTrayPlan,
       computeWaveTrayPlan,
     } from '../src/engine/calculator.js';
+    import { parseOrdersCsv } from '../src/engine/csvImport.js';
     import {
       formatPacificClock,
       getPacificTzLabel,
@@ -206,6 +207,31 @@
       state.fermentation.ambientHumidityPct = 30;
       const dryProof = calculateSchedule(state, ing).steps.find((s) => s.id === 'final_proof').duration;
       assert('Humidity 85% RH shortens proof & 30% RH lengthens proof', humidProof < baseProof && dryProof > baseProof);
+    }
+
+    // Test 7: Hotplate CSV import parser + unassigned-slot dough & tray accounting
+    {
+      const sampleCsv = `\uFEFFOrder number,Order notes,Order type,Payment methods,Customer name,Customer nickname,Email,Phone,Date placed,Time placed,Date fulfilled,Time fulfilled,Export timezone,Subtotal,Tax,Tip,Total revenue,Canceled payments,Outstanding balance,Refund total,Discount code,Gift card,Discount applied to subtotal,Customer payment processing fee,Chef payment processing fee,Customer Hotplate fee,Chef Hotplate fee,Fulfillment street,Fulfillment city,Fulfillment state,Fulfillment zip,build your own (4 pack),build your own box (6 pack)
+#00833,,drop,Venmo,Fifi Tjok,,fifitjok@hotmail.com,+12066695990,12/30/2026,8:17 PM,12/31/2026,5:00 PM,America/Los_Angeles,$60.00,$6.00,$0.00,$64.23,$0.00,$0.00,$0.00,,false,$0.00,$0.00,$0.00,$1.78,$1.78,1252 Thomas Street,Seattle,WA,98109,2,0
+#00832,,drop,Venmo,Fifi Tjok,,fifitjok@hotmail.com,+12066695990,12/30/2026,8:15 PM,12/31/2026,5:00 PM,America/Los_Angeles,$45.00,$4.50,$0.00,$48.10,$0.00,$0.00,$0.00,,false,$0.00,$0.00,$0.00,$1.40,$1.40,1252 Thomas Street,Seattle,WA,98109,0,1
+#00831,,drop,Card,Chris Liu,,liuchris93@gmail.com,+13125367968,12/30/2026,1:27 PM,12/31/2026,5:00 PM,America/Los_Angeles,$30.00,$3.00,$0.00,$31.98,$0.00,$0.00,$0.00,,false,$0.00,$1.33,$0.00,$1.03,$1.03,1252 Thomas Street,Seattle,WA,98109,1,0
+#00830,,drop,Card,Martina Lam,,martinalam21@gmail.com,+12064091140,12/28/2026,10:56 PM,12/31/2026,5:00 PM,America/Los_Angeles,$28.00,$2.80,$2.00,$31.83,$0.00,$0.00,$0.00,,false,$0.00,$1.32,$0.00,$0.98,$0.98,1252 Thomas Street,Seattle,WA,98109,1,0
+#00821,,drop,Card,Tiffany Jiang,,hellooctober88@gmail.com,+12064038478,12/26/2026,6:05 PM,12/31/2026,5:00 PM,America/Los_Angeles,$33.00,$3.30,$0.00,$35.20,$0.00,$0.00,$0.00,,false,$0.00,$1.43,$0.00,$1.10,$1.10,1252 Thomas Street,Seattle,WA,98109,0,1
+#00817,"extra napkins, please",drop,Venmo,sarah wu,,wusarah42@gmail.com,+14253240975,12/26/2026,2:06 PM,12/31/2026,5:00 PM,America/Los_Angeles,$39.00,$3.90,$0.00,$41.65,$0.00,$0.00,$0.00,,false,$0.00,$0.00,$0.00,$1.25,$1.25,1252 Thomas Street,Seattle,WA,98109,0,1
+#00813,,drop,Card,Lily Ho,,lilymho@gmail.com,+12064658529,12/26/2026,2:00 PM,12/31/2026,5:00 PM,America/Los_Angeles,$43.00,$4.30,$0.00,$45.95,$0.00,$0.00,$0.00,,false,$0.00,$1.76,$0.00,$1.35,$1.35,1252 Thomas Street,Seattle,WA,98109,0,1`;
+
+      const state = createDefaultState();
+      const res = parseOrdersCsv(sampleCsv, state.flavors, '2026-12-31T17:00');
+      assert('Hotplate CSV parses 7 orders into 8 boxes (4×4-pk + 4×6-pk)', res.ordersProcessed === 7 && res.boxes.length === 8 && res.fourPackTotal === 4 && res.sixPackTotal === 4, JSON.stringify({ o: res.ordersProcessed, b: res.boxes.length, f: res.fourPackTotal, s: res.sixPackTotal }));
+      assert('Hotplate CSV total breads = 40', res.totalBreads === 40, `got ${res.totalBreads}`);
+      assert('Hotplate CSV primaryDate = 2026-12-31', res.primaryDate === '2026-12-31', res.primaryDate);
+      assert('Fifi Tjok #00833 splits into 2 boxes named (1/2) & (2/2)', res.boxes[0].name === 'Fifi Tjok (1/2)' && res.boxes[1].name === 'Fifi Tjok (2/2)' && res.boxes[0].orderNumber === '#00833');
+      assert('sarah wu title-cased to Sarah Wu with quoted note preserved', res.boxes[6].name === 'Sarah Wu' && res.boxes[6].notes === 'extra napkins, please', `${res.boxes[6].name} | ${res.boxes[6].notes}`);
+
+      // Verify unassigned imported boxes immediately compute dough, butter & 4 full trays (2×12 + 2×9 = 42, +2 buf)
+      state.boxes = res.boxes;
+      const ing = calculateIngredients(state);
+      assert('40 unassigned CSV breads calculate 40 target + 2 buffer = 42 baked across 2×12 + 2×9', ing.targetBreads === 40 && ing.unassignedBreads === 40 && ing.bufferBreads === 2 && ing.totalBreads === 42 && ing.trayPlan.layoutLabel === '2×12 + 2×9');
     }
 
     const passed = results.filter((r) => r.pass).length;

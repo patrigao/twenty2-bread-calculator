@@ -54,6 +54,8 @@ function migrateState(parsed) {
       createBox({
         id: b.id || `box_${idx + 1}`,
         name: b.name || `Box ${idx + 1}`,
+        orderNumber: b.orderNumber || '',
+        notes: b.notes || '',
         size: Number(b.size) === 4 ? 4 : 6,
         pickupTime: b.pickupTime || targetFinish,
         items: b.items || {},

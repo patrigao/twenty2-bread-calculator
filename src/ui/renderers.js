@@ -55,7 +55,7 @@ export function renderPlannerView(state, ing, schedule, uiLocal, context = {}) {
     ${viewingDay ? renderHistoricalBanner(viewingDay, masterState, state.ui.showRecipeRef) : ''}
     ${renderControlsCard(state, ing, schedule, isReadOnly)}
     ${renderFlavorMenuCard(state, isReadOnly)}
-    ${renderBoxesPlannerCard(state, ing, schedule, isReadOnly)}
+    ${renderBoxesPlannerCard(state, ing, schedule, isReadOnly, uiLocal)}
     ${
       ing.totalBreads <= 0
         ? `<section class="card empty-state">
@@ -464,11 +464,12 @@ function renderControlsCard(state, ing, schedule, isReadOnly) {
   `;
 }
 
-function renderBoxesPlannerCard(state, ing, schedule, isReadOnly) {
+function renderBoxesPlannerCard(state, ing, schedule, isReadOnly, uiLocal = {}) {
   const tp = ing.trayPlan;
   const boxes = Array.isArray(state.boxes) ? state.boxes : [];
   const collapsed = Boolean(state.ui.boxesCollapsed);
   const dis = isReadOnly ? 'disabled' : '';
+  const pendingCsv = uiLocal.pendingCsvImport || null;
 
   const enabledSet = new Set(
     Array.isArray(state.enabledFlavorIds) ? state.enabledFlavorIds : state.flavors.map((f) => f.id)
@@ -499,6 +500,21 @@ function renderBoxesPlannerCard(state, ing, schedule, isReadOnly) {
              Buffer flavor:
              <select class="select input-sm" data-action="set-buffer-flavor" ${dis}>${bufferFlavorOptions}</select>
            </label>
+         </div>`
+      : '';
+
+  const csvPreviewHtml =
+    pendingCsv && !isReadOnly
+      ? `<div class="csv-preview-banner no-print">
+           <div>
+             <strong>CSV ready to import (${escapeHtml(pendingCsv.fileName)}):</strong>
+             <strong>${pendingCsv.boxes.length} boxes</strong> (${pendingCsv.sixPackTotal > 0 ? `${pendingCsv.sixPackTotal}×6-pk` : ''}${pendingCsv.sixPackTotal > 0 && pendingCsv.fourPackTotal > 0 ? ' + ' : ''}${pendingCsv.fourPackTotal > 0 ? `${pendingCsv.fourPackTotal}×4-pk` : ''} = <strong>${pendingCsv.totalBreads} breads</strong>) from ${pendingCsv.ordersProcessed} orders${pendingCsv.primaryDate ? ` for <strong>${escapeHtml(pendingCsv.primaryDate)}</strong>` : ''}${pendingCsv.skippedRefunded > 0 ? ` (${pendingCsv.skippedRefunded} refunded skipped)` : ''}.
+           </div>
+           <div style="display:flex; gap:6px; flex-wrap:wrap;">
+             <button class="btn btn-primary btn-xs" data-action="confirm-csv-import" data-mode="replace">Replace Current Boxes</button>
+             <button class="btn btn-secondary btn-xs" data-action="confirm-csv-import" data-mode="append">Append to Boxes</button>
+             <button class="btn btn-ghost btn-xs" data-action="cancel-csv-import">Cancel</button>
+           </div>
          </div>`
       : '';
 
@@ -589,6 +605,15 @@ function renderBoxesPlannerCard(state, ing, schedule, isReadOnly) {
                 <span class="box-fill-badge ${fillState}">${fillLabel}</span>
               </div>
 
+              ${
+                box.orderNumber || box.notes
+                  ? `<div class="box-meta-row">
+                       ${box.orderNumber ? `<span class="box-order-num">${escapeHtml(box.orderNumber)}</span>` : ''}
+                       ${box.notes ? `<span class="box-order-note">Note: ${escapeHtml(box.notes)}</span>` : ''}
+                     </div>`
+                  : ''
+              }
+
               <div class="box-time-row">
                 <input
                   type="datetime-local"
@@ -671,6 +696,11 @@ function renderBoxesPlannerCard(state, ing, schedule, isReadOnly) {
             <span class="pill pill-green">${escapeHtml(ing.boxTotals.label)}</span>
             <span class="pill pill-purple">Filled: ${ing.filledBreads} (${ing.creamBreads} cream)</span>
             <span class="pill">Plain: ${ing.plainBreads}</span>
+            ${
+              ing.unassignedBreads > 0
+                ? `<span class="pill pill-warn" title="Breads inside boxes that still need flavors picked">Unassigned: ${ing.unassignedBreads}</span>`
+                : ''
+            }
             <span class="pill">${escapeHtml(pickupTimesSummary)}</span>
             ${
               !schedule.empty
@@ -688,7 +718,11 @@ function renderBoxesPlannerCard(state, ing, schedule, isReadOnly) {
           >${collapsed ? `▸ Show boxes (${boxes.length})` : `▾ Fold boxes (${boxes.length})`}</button>
           ${
             !isReadOnly
-              ? `<button class="btn btn-primary btn-xs" data-action="add-box" data-size="4">+ Box of 4</button>
+              ? `<label class="btn btn-secondary btn-xs" style="cursor:pointer;" title="Upload a Hotplate orders CSV to populate boxes">
+                   Import CSV
+                   <input type="file" accept=".csv,text/csv" data-action="import-orders-csv" style="display:none;" />
+                 </label>
+                 <button class="btn btn-primary btn-xs" data-action="add-box" data-size="4">+ Box of 4</button>
                  <button class="btn btn-primary btn-xs" data-action="add-box" data-size="6">+ Box of 6</button>
                  <button class="btn btn-secondary btn-xs" data-action="load-sample-boxes" title="Load default 48-bread drop (6×6-pk + 3×4-pk)">Sample 48</button>
                  <button class="btn btn-ghost btn-xs" data-action="clear-all-boxes">Clear All</button>`
@@ -697,6 +731,7 @@ function renderBoxesPlannerCard(state, ing, schedule, isReadOnly) {
         </div>
       </div>
 
+      ${csvPreviewHtml}
       ${bufferBannerHtml}
 
       ${
@@ -710,10 +745,15 @@ function renderBoxesPlannerCard(state, ing, schedule, isReadOnly) {
       }
 
       ${
-        flavorTotalsHtml
+        flavorTotalsHtml || ing.unassignedBreads > 0
           ? `<div class="flavor-totals-bar" style="${collapsed ? 'margin-top:8px;' : ''}">
                <span class="control-label" style="margin-right:4px;">Totals by flavor:</span>
                ${flavorTotalsHtml}
+               ${
+                 ing.unassignedBreads > 0
+                   ? `<span class="pill pill-warn">Unassigned slots: <strong>${ing.unassignedBreads}</strong> (dough &amp; butter included — tap flavors in boxes to assign fillings)</span>`
+                   : ''
+               }
              </div>`
           : ''
       }

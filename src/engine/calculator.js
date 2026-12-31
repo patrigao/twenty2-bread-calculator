@@ -363,6 +363,7 @@ export function resolvePickupSummary(pickup, flavors, equipment, bufferFlavor) {
   let sixPacks = 0;
   let explicitBoxCapacity = 0;
   let incompleteBoxes = 0;
+  let unassignedBreads = 0;
 
   if (pickup.entryMode === 'boxes') {
     const boxes = Array.isArray(pickup.boxes) ? pickup.boxes : [];
@@ -379,7 +380,12 @@ export function resolvePickupSummary(pickup, flavors, equipment, bufferFlavor) {
         countsByFlavor[f.id] += q;
         assigned += q;
       }
-      if (assigned !== sz) incompleteBoxes += 1;
+      if (assigned < sz) {
+        unassignedBreads += sz - assigned;
+        incompleteBoxes += 1;
+      } else if (assigned > sz) {
+        incompleteBoxes += 1;
+      }
     }
   } else {
     fourPacks = Math.max(0, Math.floor(Number(pickup.boxCounts?.four) || 0));
@@ -391,20 +397,24 @@ export function resolvePickupSummary(pickup, flavors, equipment, bufferFlavor) {
     }
   }
 
-  let targetBreads = 0;
+  let assignedTargetBreads = 0;
   let targetFilled = 0;
   let targetPlain = 0;
   for (const f of flavors) {
     const c = countsByFlavor[f.id] || 0;
-    targetBreads += c;
+    assignedTargetBreads += c;
     if (f.needsFilling) targetFilled += c;
     else targetPlain += c;
   }
+  // Count unassigned box slots toward dough/butter/trays so freshly imported CSV boxes
+  // immediately produce an accurate dough & bake schedule while flavors are being entered!
+  const targetBreads = assignedTargetBreads + unassignedBreads;
+  const targetPlainWithUnassigned = targetPlain + unassignedBreads;
 
   const bufferFlavorIsPlain = bufferFlavor ? !bufferFlavor.needsFilling : true;
   const trayPlan = computeWaveTrayPlan(
     targetFilled,
-    targetPlain,
+    targetPlainWithUnassigned,
     equipment.traySizes,
     equipment.autoFillTrays !== false,
     equipment.bakeOriginalLast !== false,
@@ -417,15 +427,16 @@ export function resolvePickupSummary(pickup, flavors, equipment, bufferFlavor) {
     bakedByFlavor[bufferFlavor.id] = (bakedByFlavor[bufferFlavor.id] || 0) + trayPlan.bufferBreads;
   }
 
-  let totalBreads = 0;
+  let assignedBakedBreads = 0;
   let filledBreads = 0;
   let creamBreads = 0;
   for (const f of flavors) {
     const c = bakedByFlavor[f.id] || 0;
-    totalBreads += c;
+    assignedBakedBreads += c;
     if (f.needsFilling) filledBreads += c;
     if (f.usesCreamBase) creamBreads += c;
   }
+  const totalBreads = assignedBakedBreads + unassignedBreads;
 
   const suggested = suggestBoxes46(targetBreads);
   const effectiveFour = explicitBoxCapacity > 0 ? fourPacks : suggested.four;
@@ -448,6 +459,7 @@ export function resolvePickupSummary(pickup, flavors, equipment, bufferFlavor) {
     boxLabel: formatBoxSummary(effectiveFour, effectiveSix, looseBreads),
     countsByFlavor,
     bakedByFlavor,
+    unassignedBreads,
     targetBreads,
     targetFilled,
     targetPlain,
@@ -455,7 +467,7 @@ export function resolvePickupSummary(pickup, flavors, equipment, bufferFlavor) {
     totalBreads,
     filledBreads,
     creamBreads,
-    plainBreads: totalBreads - filledBreads,
+    plainBreads: totalBreads - filledBreads - unassignedBreads,
     trayPlan,
   };
 }
@@ -534,6 +546,7 @@ export function calculateIngredients(state) {
   let targetBreads = 0;
   let targetFilled = 0;
   let targetPlain = 0;
+  let unassignedBreads = 0;
   let bufferBreads = 0;
   let totalBreads = 0;
   let filledBreads = 0;
@@ -553,6 +566,7 @@ export function calculateIngredients(state) {
     targetBreads += ps.targetBreads;
     targetFilled += ps.targetFilled;
     targetPlain += ps.targetPlain;
+    unassignedBreads += ps.unassignedBreads || 0;
     bufferBreads += ps.bufferBreads;
     totalBreads += ps.totalBreads;
     filledBreads += ps.filledBreads;
@@ -752,6 +766,7 @@ export function calculateIngredients(state) {
     targetBreads,
     targetFilled,
     targetPlain,
+    unassignedBreads,
     bufferBreads,
     bufferFlavorId: bufferFlavor ? bufferFlavor.id : null,
     bufferFlavorName: bufferFlavor ? bufferFlavor.name : 'Original',
@@ -759,7 +774,7 @@ export function calculateIngredients(state) {
     totalBreads,
     filledBreads,
     creamBreads,
-    plainBreads: totalBreads - filledBreads,
+    plainBreads: totalBreads - filledBreads - unassignedBreads,
     activeFlavors,
     mixerSplit,
     doughIngredients,

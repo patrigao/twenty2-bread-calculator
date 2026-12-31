@@ -336,6 +336,8 @@ export function getDefaultFinishDateTimeLocal() {
 export function createBox({
   id = `box_${Date.now()}_${Math.floor(Math.random() * 10000)}`,
   name = 'Box 1',
+  orderNumber = '',
+  notes = '',
   size = 6,
   pickupTime = getDefaultFinishDateTimeLocal(),
   items = {},
@@ -343,6 +345,8 @@ export function createBox({
   return {
     id,
     name,
+    orderNumber: String(orderNumber || ''),
+    notes: String(notes || ''),
     size: Number(size) === 4 ? 4 : 6,
     pickupTime,
     items: { ...items },

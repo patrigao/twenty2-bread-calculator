@@ -2,6 +2,7 @@
 
 import { createBox, createDefaultBoxes } from './data/defaults.js';
 import { calculateIngredients, calculateSchedule } from './engine/calculator.js';
+import { parseOrdersCsv } from './engine/csvImport.js';
 import { getPacificDateKey } from './engine/time.js';
 import { createStore } from './state/store.js';
 import { buildBakeSheetText } from './ui/exportText.js';
@@ -23,6 +24,7 @@ const uiLocal = {
   newDayDate: '',
   newDayLabel: '',
   cloneSourceDate: null,
+  pendingCsvImport: null,
 };
 
 let toastTimer = null;
@@ -269,6 +271,45 @@ root.addEventListener('click', (e) => {
         })
         .map((f) => f.id);
     });
+    return;
+  }
+
+  if (action === 'confirm-csv-import') {
+    const mode = el.dataset.mode;
+    const pending = uiLocal.pendingCsvImport;
+    if (!pending) return;
+    uiLocal.pendingCsvImport = null;
+    store.update((s) => {
+      const freshBoxes = pending.boxes.map((b, idx) =>
+        createBox({
+          ...b,
+          id: `csv_${Date.now()}_${idx}`,
+        })
+      );
+      if (mode === 'replace') {
+        s.boxes = freshBoxes;
+        if (pending.uniquePickupTimes?.length > 0) {
+          s.targetFinish = pending.uniquePickupTimes[pending.uniquePickupTimes.length - 1];
+        }
+        if (pending.primaryDate) {
+          s.bakeDate = pending.primaryDate;
+        }
+      } else {
+        s.boxes = [...s.boxes, ...freshBoxes];
+      }
+      s.ui.boxesCollapsed = false;
+    });
+    showToast(
+      mode === 'replace'
+        ? `Imported ${pending.boxes.length} boxes (${pending.totalBreads} breads)`
+        : `Appended ${pending.boxes.length} boxes (${pending.totalBreads} breads)`
+    );
+    return;
+  }
+
+  if (action === 'cancel-csv-import') {
+    uiLocal.pendingCsvImport = null;
+    render();
     return;
   }
 
@@ -806,6 +847,28 @@ root.addEventListener('change', (e) => {
       const fl = s.flavors.find((f) => f.id === fid);
       if (fl && fl.ingredients[idx]) fl.ingredients[idx][field] = el.checked;
     });
+    return;
+  }
+
+  if (action === 'import-orders-csv') {
+    const file = el.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      try {
+        const curState = store.getState();
+        const parsed = parseOrdersCsv(String(reader.result || ''), curState.flavors, curState.targetFinish);
+        if (parsed.boxes.length === 0) {
+          showToast('No 4-pack or 6-pack boxes found in that CSV.');
+          return;
+        }
+        uiLocal.pendingCsvImport = { ...parsed, fileName: file.name };
+        render();
+      } catch (err) {
+        showToast(err.message || 'Could not parse CSV file.');
+      }
+    };
+    reader.readAsText(file);
     return;
   }
 
