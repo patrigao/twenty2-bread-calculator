@@ -1,6 +1,7 @@
-// Generates a clean copyable plain-text/Markdown bake sheet for kitchen use or notes.
+// Generates a clean copyable plain-text bake sheet & box packing list for kitchen use.
 
 import {
+  formatClock,
   formatDateTimeShort,
   formatDuration,
   formatWeight,
@@ -9,22 +10,32 @@ import {
 export function buildBakeSheetText(state, ing, schedule) {
   const r = state.ui.rounding;
   const lines = [];
-  const finishStr = new Date(schedule.targetFinishMs).toLocaleString([], {
-    weekday: 'short',
-    month: 'short',
-    day: 'numeric',
-    hour: 'numeric',
-    minute: '2-digit',
-  });
+  const flavorNameById = new Map(state.flavors.map((f) => [f.id, f.name]));
 
   lines.push(`TWENTY2 SALT BREAD BAKE SHEET`);
-  lines.push(`Target Finish: ${finishStr}`);
-  if (ing.bufferBreads > 0) {
+  if (schedule.multiPickup) {
     lines.push(
-      `Total Batch: ${ing.totalBreads} baked (${ing.targetBreads} target + ${ing.bufferBreads} ${ing.bufferFlavorName} buffer · ${ing.filledBreads} filled, ${ing.plainBreads} plain)`
+      `Pickups (${schedule.pickupCount}): ${ing.activePickups
+        .map((p) => `${formatClock(p.finishMs)} (${p.targetBreads} breads, ${p.boxLabel})`)
+        .join(' | ')}`
     );
   } else {
-    lines.push(`Total Batch: ${ing.totalBreads} breads (${ing.filledBreads} filled, ${ing.plainBreads} plain)`);
+    const finishStr = new Date(schedule.targetFinishMs).toLocaleString([], {
+      weekday: 'short',
+      month: 'short',
+      day: 'numeric',
+      hour: 'numeric',
+      minute: '2-digit',
+    });
+    lines.push(`Pickup Time: ${finishStr}`);
+  }
+
+  if (ing.bufferBreads > 0) {
+    lines.push(
+      `Total Batch: ${ing.totalBreads} baked (${ing.targetBreads} ordered + ${ing.bufferBreads} ${ing.bufferFlavorName} buffer · ${ing.boxTotals.label})`
+    );
+  } else {
+    lines.push(`Total Batch: ${ing.totalBreads} breads (${ing.boxTotals.label} · ${ing.filledBreads} filled, ${ing.plainBreads} plain)`);
   }
   lines.push(
     `Flavors: ${
@@ -41,12 +52,24 @@ export function buildBakeSheetText(state, ing, schedule) {
   );
   lines.push('');
 
+  // Box Packing List grouped by pickup time
+  if (ing.activePickups.length > 0) {
+    lines.push(`=== BOX PACKING LIST ===`);
+    for (const p of ing.activePickups) {
+      lines.push(`-- ${formatClock(p.finishMs)} (${p.boxes.length} ${p.boxes.length === 1 ? 'box' : 'boxes'} · ${p.targetBreads} breads) --`);
+      for (const box of p.boxes) {
+        const itemsStr = Object.entries(box.items || {})
+          .filter(([, q]) => q > 0)
+          .map(([fid, q]) => `${q}× ${flavorNameById.get(fid) || fid}`)
+          .join(', ');
+        lines.push(`[ ] ${box.name || 'Box'} [${box.size}-pk]: ${itemsStr || 'Empty'}`);
+      }
+    }
+    lines.push('');
+  }
+
   lines.push(`=== SCHEDULE (Start: ${formatDateTimeShort(schedule.scheduleStartMs, schedule.targetFinishMs)}) ===`);
-  const roundsMap = {
-    baking: schedule.bakeRounds,
-    baking_flavored: schedule.flavoredBakeRounds,
-    baking_original: schedule.originalBakeRounds,
-  };
+  const roundsMap = schedule.roundsByStepId || {};
   for (const s of schedule.steps) {
     const start = formatDateTimeShort(s.startMs, schedule.targetFinishMs);
     const end = formatDateTimeShort(s.endMs, schedule.targetFinishMs);

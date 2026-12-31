@@ -1,7 +1,7 @@
 // Reactive state store with hybrid disk persistence (/api/state when hosted by server.ps1)
 // and automatic localStorage fallback (e.g. when hosted statically on GitHub Pages).
 
-import { createDefaultState, SCHEMA_VERSION } from '../data/defaults.js';
+import { createBox, createDefaultState, packCountsIntoBoxes, SCHEMA_VERSION } from '../data/defaults.js';
 
 const STORAGE_KEY = 'twenty2_bread_planner_v1';
 
@@ -34,12 +34,33 @@ function migrateState(parsed) {
     }
   }
 
+  const mergedFlavors =
+    Array.isArray(parsed.flavors) && parsed.flavors.length > 0 ? parsed.flavors : fallback.flavors;
+
+  // v5 migration: convert legacy batchCounts into individual boxes (preserving custom flavors & counts!)
+  let mergedBoxes;
+  if (Array.isArray(parsed.boxes)) {
+    mergedBoxes = parsed.boxes.map((b, idx) =>
+      createBox({
+        id: b.id || `box_${idx + 1}`,
+        name: b.name || `Box ${idx + 1}`,
+        size: Number(b.size) === 4 ? 4 : 6,
+        pickupTime: b.pickupTime || targetFinish,
+        items: b.items || {},
+      })
+    );
+  } else if (parsed.batchCounts && typeof parsed.batchCounts === 'object') {
+    mergedBoxes = packCountsIntoBoxes(parsed.batchCounts, mergedFlavors, targetFinish);
+  } else {
+    mergedBoxes = fallback.boxes;
+  }
+
   return {
     ...fallback,
     ...parsed,
     schemaVersion: SCHEMA_VERSION,
     targetFinish,
-    batchCounts: { ...fallback.batchCounts, ...(parsed.batchCounts || {}) },
+    boxes: mergedBoxes,
     doughRecipe: {
       ...fallback.doughRecipe,
       ...(parsed.doughRecipe || {}),
@@ -47,7 +68,7 @@ function migrateState(parsed) {
         ? parsed.doughRecipe.ingredients
         : fallback.doughRecipe.ingredients,
     },
-    flavors: Array.isArray(parsed.flavors) && parsed.flavors.length > 0 ? parsed.flavors : fallback.flavors,
+    flavors: mergedFlavors,
     equipment: mergedEquipment,
     fermentation: { ...fallback.fermentation, ...(parsed.fermentation || {}) },
     steps: mergedSteps,

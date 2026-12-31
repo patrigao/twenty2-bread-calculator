@@ -10,9 +10,12 @@ An interactive web app for calculating scaled salt bread ingredient weights and 
   - **Cream Flavors** (*per bread*, combined into a single whipped cream base bowl + per-flavor fold-in weights): **Hojicha**, **Cookie Butter**, **Ube**, **Black Sesame**, **Milk Cream**
   - **Specialty / Savory Flavors** (editable per-bread amounts): **Corn**, **Egg Sando**, **EBTB**
   - Add custom flavors or edit any ingredient anytime.
+- **Per-Box Order Planner (4-Pack & 6-Pack) & Multiple Pickup Times**:
+  - Track each customer **box of 4 or 6 breads** with a custom name, pickup time (defaults to **5:00 PM**, overridable per box), and exact mix of individual breads.
+  - Automatically groups boxes by pickup time into multi-pickup waves with **zero oven collisions**, shared dough prep, shared cream whipping, and a copyable **Box Packing List**.
 - **Parallel Backward-Scheduling Timeline & Gantt Chart**:
-  - Works backward from your **Target Finish Date & Time** (default **5:00 PM**) to show exact **Start Mixing** and **Oven Bake** times (including day-before labels for overnight bakes).
-  - **Fresh-Original Split-Wave Baking**: Delays **Original** breads to bake last (overlapping with filling & packing flavored breads, finishing right before final packing) **only for full pure-Original trays**. Any Original breads that share a tray with flavored breads bake early enough for the flavored breads to cool.
+  - Works backward from your pickup time(s) (default **5:00 PM**) to show exact **Start Mixing** and **Oven Bake** times (including day-before labels for overnight bakes).
+  - **Fresh-Original Split-Wave Baking**: Delays **Original** breads to bake last (overlapping with filling & packing flavored breads, finishing right before final packing) **only for full pure-Original trays**. Any Original breads that share a tray with flavored breads bake early enough for the flavored breads to cool (`1h` default).
   - Models **parallel / overlapping tracks** — **Oven Preheat** overlapping the end of **Final Proof**, **Whipping Cream** (`45m`) overlapping **Flavored Baking & Cooling**, and **Original Baking** overlapping **Filling & Packing Flavored**.
   - Scales **Shaping**, **Baking** (full-tray optimizer combining 9- and 12-bread trays to minimize total trays and eliminate unfilled trays, with optional auto-buffering and tray-by-tray oven round times), **Filling**, and **Packing** dynamically based on batch size.
   - Supports **Same-Day** (100% yeast, 73°F baseline with optional temp/yeast proof auto-scaling), **Overnight** (25% yeast cold proof + morning warm-up), and **Custom** fermentation modes.

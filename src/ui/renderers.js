@@ -42,12 +42,12 @@ const TRACK_LABELS = {
 export function renderPlannerView(state, ing, schedule, uiLocal) {
   return `
     ${renderControlsCard(state, ing, schedule)}
-    ${renderFlavorSelectorCard(state, ing, schedule)}
+    ${renderBoxesPlannerCard(state, ing, schedule)}
     ${
       ing.totalBreads <= 0
         ? `<section class="card empty-state">
-             <h3>Select your batch size to plan the bake</h3>
-             <p>Add bread counts across any flavor above (or pick a quick preset like <strong>48 breads</strong>) to calculate ingredients and a parallel baking timeline.</p>
+             <h3>Add boxes to plan your bake</h3>
+             <p>Tap <strong>+ Box of 4</strong> or <strong>+ Box of 6</strong> above and pick the breads inside each box to calculate ingredients and a parallel baking timeline.</p>
            </section>`
         : `<div class="workspace-grid">
              ${renderScheduleCard(state, ing, schedule)}
@@ -66,7 +66,7 @@ function renderControlsCard(state, ing, schedule) {
   const tp = ing.trayPlan;
 
   const traySummaryText = schedule.empty
-    ? 'Select breads to optimize tray spacing'
+    ? 'Add boxes to optimize tray spacing'
     : tp.bufferBreads > 0
     ? `${tp.trayCount} full ${tp.trayCount === 1 ? 'tray' : 'trays'} (${tp.layoutLabel}) · +${tp.bufferBreads} buffer → ${tp.totalBakedBreads} baked`
     : `${tp.trayCount} ${tp.allTraysFull ? 'full ' : ''}${tp.trayCount === 1 ? 'tray' : 'trays'} (${tp.layoutLabel}) · ${schedule.ovenRounds} oven ${schedule.ovenRounds === 1 ? 'round' : 'rounds'}`;
@@ -75,14 +75,22 @@ function renderControlsCard(state, ing, schedule) {
     <section class="card no-print">
       <div class="controls-grid">
         <div class="control-group">
-          <span class="control-label">Target Finish Time</span>
-          <input
-            type="datetime-local"
-            class="input"
-            data-action="set-finish"
-            value="${escapeHtml(targetFinish)}"
-          />
-          <span class="field-help">All steps work backward from this completion time.</span>
+          <span class="control-label">Default Pickup Time</span>
+          <div style="display:flex; gap:6px; flex-wrap:wrap; align-items:center;">
+            <input
+              type="datetime-local"
+              class="input"
+              style="flex:1; min-width:185px;"
+              data-action="set-finish"
+              value="${escapeHtml(targetFinish)}"
+            />
+            <button
+              class="btn btn-secondary btn-xs"
+              data-action="apply-default-time-all"
+              title="Set every box's pickup time to this date & time"
+            >Apply to all</button>
+          </div>
+          <span class="field-help">New boxes default to this time (5:00 PM). Override any box individually below.</span>
         </div>
 
         <div class="control-group">
@@ -165,61 +173,17 @@ function renderControlsCard(state, ing, schedule) {
   `;
 }
 
-function renderFlavorSelectorCard(state, ing, schedule) {
-  const boxesOfSix = (ing.totalBreads / 6).toFixed(ing.totalBreads % 6 === 0 ? 0 : 1);
+function renderBoxesPlannerCard(state, ing, schedule) {
   const tp = ing.trayPlan;
+  const boxes = Array.isArray(state.boxes) ? state.boxes : [];
+  const flavorById = new Map(state.flavors.map((f) => [f.id, f]));
 
-  const cardsHtml = state.flavors
-    .map((f) => {
-      const count = Math.max(0, Math.floor(Number(state.batchCounts[f.id]) || 0));
-      const bufferForThis = ing.bufferBreads > 0 && ing.bufferFlavorId === f.id ? ing.bufferBreads : 0;
-      const nonOpt = f.ingredients.filter((i) => !i.optional);
-      const isUnconfigured = f.needsFilling && nonOpt.every((i) => (Number(i.gramsPerBread) || 0) <= 0);
-      const tagLabel = !f.needsFilling ? 'Plain' : f.usesCreamBase ? 'Whipped Cream' : 'Specialty';
-
-      return `
-        <div class="flavor-card ${count > 0 || bufferForThis > 0 ? 'is-selected' : ''}">
-          <div class="flavor-card-top">
-            <div>
-              <div class="flavor-name-row">
-                <span class="flavor-dot" style="background:${escapeHtml(f.accent)}"></span>
-                <span class="flavor-name">${escapeHtml(f.name)}</span>
-              </div>
-              <span class="flavor-tag">${tagLabel}</span>
-            </div>
-            <div style="display:flex; align-items:center; gap:4px;">
-              ${
-                bufferForThis > 0
-                  ? `<span class="buffer-badge" title="Added automatically to fill trays">+${bufferForThis} buf</span>`
-                  : ''
-              }
-              ${
-                isUnconfigured
-                  ? `<button class="flavor-placeholder-link" data-action="jump-config-flavor" data-flavor-id="${escapeHtml(f.id)}" title="Configure per-bread ingredient amounts">Set amounts →</button>`
-                  : ''
-              }
-            </div>
-          </div>
-
-          <div class="stepper">
-            <button class="step-btn" data-action="delta-flavor" data-flavor-id="${escapeHtml(f.id)}" data-delta="-1" aria-label="Decrease ${escapeHtml(f.name)}">−</button>
-            <input
-              type="number"
-              min="0"
-              max="999"
-              step="1"
-              value="${count}"
-              data-action="set-flavor-count"
-              data-flavor-id="${escapeHtml(f.id)}"
-              aria-label="${escapeHtml(f.name)} count"
-            />
-            <button class="step-btn" data-action="delta-flavor" data-flavor-id="${escapeHtml(f.id)}" data-delta="1" aria-label="Increase ${escapeHtml(f.name)}">+</button>
-            <button class="step-btn step-btn-quick" data-action="delta-flavor" data-flavor-id="${escapeHtml(f.id)}" data-delta="6" title="Add 6">+6</button>
-          </div>
-        </div>
-      `;
-    })
-    .join('');
+  const pickupTimesSummary =
+    ing.activePickups.length === 0
+      ? 'No active pickups'
+      : ing.activePickups.length === 1
+      ? `1 pickup · ${formatClock(ing.activePickups[0].finishMs)}`
+      : `${ing.activePickups.length} pickups · ${ing.activePickups.map((p) => formatClock(p.finishMs)).join(', ')}`;
 
   const bufferFlavorOptions = state.flavors
     .map(
@@ -232,7 +196,7 @@ function renderFlavorSelectorCard(state, ing, schedule) {
     ing.bufferBreads > 0
       ? `<div class="buffer-banner">
            <div>
-             <strong>Full-tray buffer active:</strong> Target <strong>${ing.targetBreads}</strong> + <strong>${ing.bufferBreads} buffer</strong> = <strong>${ing.totalBreads} total baked</strong> across <strong>${tp.trayCount} full trays (${escapeHtml(tp.layoutLabel)})</strong> — zero unfilled trays.
+             <strong>Full-tray buffer active:</strong> Ordered <strong>${ing.targetBreads}</strong> + <strong>${ing.bufferBreads} buffer</strong> = <strong>${ing.totalBreads} total baked</strong> across <strong>${tp.trayCount} full trays (${escapeHtml(tp.layoutLabel)})</strong> — zero unfilled trays.
            </div>
            <label style="display:inline-flex; align-items:center; gap:6px; font-weight:600;" class="no-print">
              Buffer flavor:
@@ -241,22 +205,150 @@ function renderFlavorSelectorCard(state, ing, schedule) {
          </div>`
       : '';
 
+  const boxCardsHtml = boxes
+    .map((box) => {
+      const items = box.items || {};
+      const assigned = state.flavors.reduce(
+        (sum, f) => sum + Math.max(0, Math.floor(Number(items[f.id]) || 0)),
+        0
+      );
+      const sz = Number(box.size) === 4 ? 4 : 6;
+      const fillState = assigned === sz ? 'is-ok' : assigned > sz ? 'is-over' : 'is-under';
+      const cardClass = assigned === sz ? 'is-complete' : assigned > sz ? 'is-over' : '';
+      const fillLabel =
+        assigned === sz
+          ? `${assigned}/${sz} ✓`
+          : assigned > sz
+          ? `${assigned}/${sz} over`
+          : `${assigned}/${sz}`;
+
+      const selectedChipsHtml = state.flavors
+        .map((f) => {
+          const qty = Math.max(0, Math.floor(Number(items[f.id]) || 0));
+          if (qty <= 0) return '';
+          return `
+            <span class="box-bread-chip">
+              <span class="flavor-dot" style="background:${escapeHtml(f.accent)}"></span>
+              <span>${escapeHtml(f.name)}</span>
+              <button class="box-bread-chip-btn no-print" data-action="delta-box-item" data-box-id="${escapeHtml(box.id)}" data-flavor-id="${escapeHtml(f.id)}" data-delta="-1" aria-label="Remove 1 ${escapeHtml(f.name)}">−</button>
+              <span class="box-bread-count">${qty}</span>
+              <button class="box-bread-chip-btn no-print" data-action="delta-box-item" data-box-id="${escapeHtml(box.id)}" data-flavor-id="${escapeHtml(f.id)}" data-delta="1" aria-label="Add 1 ${escapeHtml(f.name)}">+</button>
+            </span>
+          `;
+        })
+        .join('');
+
+      const addPaletteHtml = state.flavors
+        .map(
+          (f) => `
+          <button
+            class="flavor-add-pill"
+            data-action="delta-box-item"
+            data-box-id="${escapeHtml(box.id)}"
+            data-flavor-id="${escapeHtml(f.id)}"
+            data-delta="1"
+            title="Add 1 ${escapeHtml(f.name)} to ${escapeHtml(box.name)}"
+          >
+            <span class="flavor-dot" style="background:${escapeHtml(f.accent)}; width:8px; height:8px;"></span>
+            +${escapeHtml(f.name)}
+          </button>`
+        )
+        .join('');
+
+      return `
+        <div class="box-card ${cardClass}">
+          <div class="box-card-head">
+            <input
+              type="text"
+              class="box-name-input"
+              data-action="set-box-name"
+              data-box-id="${escapeHtml(box.id)}"
+              value="${escapeHtml(box.name)}"
+              placeholder="Customer / Box name"
+              aria-label="Box name"
+            />
+            <div class="box-size-toggle no-print" role="group" aria-label="Box size">
+              <button class="box-size-btn ${sz === 4 ? 'is-active' : ''}" data-action="set-box-size" data-box-id="${escapeHtml(box.id)}" data-size="4">4-pk</button>
+              <button class="box-size-btn ${sz === 6 ? 'is-active' : ''}" data-action="set-box-size" data-box-id="${escapeHtml(box.id)}" data-size="6">6-pk</button>
+            </div>
+            <span class="box-fill-badge ${fillState}">${fillLabel}</span>
+          </div>
+
+          <div class="box-time-row">
+            <input
+              type="datetime-local"
+              class="box-time-input"
+              data-action="set-box-time"
+              data-box-id="${escapeHtml(box.id)}"
+              value="${escapeHtml(box.pickupTime || state.targetFinish)}"
+              aria-label="Pickup time for ${escapeHtml(box.name)}"
+            />
+            <div class="time-chip-group no-print" title="Quick pickup time on same date">
+              <button class="time-chip" data-action="set-box-hour" data-box-id="${escapeHtml(box.id)}" data-hour="13">1p</button>
+              <button class="time-chip" data-action="set-box-hour" data-box-id="${escapeHtml(box.id)}" data-hour="14">2p</button>
+              <button class="time-chip" data-action="set-box-hour" data-box-id="${escapeHtml(box.id)}" data-hour="15">3p</button>
+              <button class="time-chip" data-action="set-box-hour" data-box-id="${escapeHtml(box.id)}" data-hour="17">5p</button>
+              <button class="time-chip" data-action="set-box-hour" data-box-id="${escapeHtml(box.id)}" data-hour="18">6p</button>
+            </div>
+          </div>
+
+          <div class="box-items-list">
+            ${
+              selectedChipsHtml ||
+              `<span class="field-help">No breads yet — tap flavors below to fill this ${sz}-pack.</span>`
+            }
+          </div>
+
+          <div class="box-add-palette no-print">${addPaletteHtml}</div>
+
+          <div class="box-card-foot no-print">
+            <div style="display:flex; gap:4px;">
+              <button class="btn btn-secondary btn-xs" data-action="duplicate-box" data-box-id="${escapeHtml(box.id)}" title="Duplicate this box">Duplicate</button>
+              <button class="btn btn-ghost btn-xs" data-action="clear-box-items" data-box-id="${escapeHtml(box.id)}">Empty</button>
+            </div>
+            <button class="btn btn-ghost btn-xs" style="color:var(--danger);" data-action="delete-box" data-box-id="${escapeHtml(box.id)}">Remove</button>
+          </div>
+        </div>
+      `;
+    })
+    .join('');
+
+  // Compact flavor totals summary across all boxes
+  const flavorTotalsHtml = ing.activeFlavors
+    .map((f) => {
+      const nonOpt = f.ingredients.filter((i) => !i.optional);
+      const isUnconfigured = f.needsFilling && nonOpt.every((i) => (Number(i.gramsPerBread) || 0) <= 0);
+      return `
+        <span class="pill">
+          <span class="flavor-dot" style="background:${escapeHtml(f.accent)}; width:8px; height:8px;"></span>
+          ${escapeHtml(f.name)}: <strong>${f.count}</strong>${f.bufferCount > 0 ? ` <span style="color:var(--warning);">(+${f.bufferCount} buf)</span>` : ''}
+          ${
+            isUnconfigured
+              ? `<button class="flavor-placeholder-link no-print" style="margin-left:4px;" data-action="jump-config-flavor" data-flavor-id="${escapeHtml(f.id)}">Set g →</button>`
+              : ''
+          }
+        </span>
+      `;
+    })
+    .join('');
+
   return `
     <section class="card">
       <div class="card-header">
         <div>
-          <h2 class="card-title">Batch Size &amp; Flavor Mix</h2>
+          <h2 class="card-title">Order Boxes &amp; Individual Breads</h2>
           <div class="batch-summary-pills" style="margin-top:6px;">
             ${
               ing.bufferBreads > 0
-                ? `<span class="pill">Target: ${ing.targetBreads}</span>
+                ? `<span class="pill">Ordered: ${ing.targetBreads}</span>
                    <span class="pill pill-warn">+${ing.bufferBreads} buffer (${escapeHtml(ing.bufferFlavorName)})</span>
                    <span class="pill pill-accent">Baked: ${ing.totalBreads} breads</span>`
                 : `<span class="pill pill-accent">Total: ${ing.totalBreads} breads</span>`
             }
+            <span class="pill pill-green">${escapeHtml(ing.boxTotals.label)}</span>
             <span class="pill pill-purple">Filled: ${ing.filledBreads} (${ing.creamBreads} cream)</span>
             <span class="pill">Plain: ${ing.plainBreads}</span>
-            <span class="pill pill-green">${boxesOfSix} boxes of 6</span>
+            <span class="pill">${escapeHtml(pickupTimesSummary)}</span>
             ${
               !schedule.empty
                 ? `<span class="pill">Trays: ${escapeHtml(tp.layoutLabel)} (${tp.trayCount})</span>`
@@ -266,17 +358,31 @@ function renderFlavorSelectorCard(state, ing, schedule) {
         </div>
 
         <div class="preset-row no-print">
-          <span class="field-help" style="margin-right:2px;">Quick target:</span>
-          <button class="btn btn-secondary btn-xs" data-action="apply-preset" data-preset="18">18</button>
-          <button class="btn btn-secondary btn-xs" data-action="apply-preset" data-preset="30">30</button>
-          <button class="btn btn-secondary btn-xs" data-action="apply-preset" data-preset="48">48 (Drop)</button>
-          <button class="btn btn-secondary btn-xs" data-action="apply-preset" data-preset="61">61</button>
-          <button class="btn btn-ghost btn-xs" data-action="clear-batch">Clear</button>
+          <button class="btn btn-primary btn-xs" data-action="add-box" data-size="4">+ Box of 4</button>
+          <button class="btn btn-primary btn-xs" data-action="add-box" data-size="6">+ Box of 6</button>
+          <button class="btn btn-secondary btn-xs" data-action="load-sample-boxes" title="Load default 48-bread drop (6×6-pk + 3×4-pk)">Sample 48</button>
+          <button class="btn btn-ghost btn-xs" data-action="clear-all-boxes">Clear All</button>
         </div>
       </div>
 
       ${bufferBannerHtml}
-      <div class="flavor-grid">${cardsHtml}</div>
+
+      ${
+        boxes.length > 0
+          ? `<div class="box-grid">${boxCardsHtml}</div>`
+          : `<div class="empty-state" style="padding:24px 12px;">
+               <p style="margin:0;">No boxes added yet. Click <strong>+ Box of 4</strong> or <strong>+ Box of 6</strong> to add customer orders.</p>
+             </div>`
+      }
+
+      ${
+        flavorTotalsHtml
+          ? `<div class="flavor-totals-bar">
+               <span class="control-label" style="margin-right:4px;">Totals by flavor:</span>
+               ${flavorTotalsHtml}
+             </div>`
+          : ''
+      }
     </section>
   `;
 }
@@ -296,7 +402,7 @@ function renderScheduleCard(state, ing, schedule) {
 
   const ganttHtml = renderGanttChart(schedule);
 
-  const roundsByStepId = {
+  const roundsByStepId = schedule.roundsByStepId || {
     baking: schedule.bakeRounds,
     baking_flavored: schedule.flavoredBakeRounds,
     baking_original: schedule.originalBakeRounds,
@@ -337,7 +443,10 @@ function renderScheduleCard(state, ing, schedule) {
             ${startClock} → ${endClock}
           </div>
           <div>
-            <div class="step-title">${escapeHtml(step.name)}</div>
+            <div class="step-title">
+              ${escapeHtml(step.name)}
+              ${step.pickupBadge ? `<span class="step-pickup-badge">${escapeHtml(step.pickupBadge)}</span>` : ''}
+            </div>
             <div class="step-meta">
               <span class="step-formula">${escapeHtml(step.formulaNote)}</span>
               ${
@@ -362,7 +471,11 @@ function renderScheduleCard(state, ing, schedule) {
       <div class="card-header">
         <div>
           <h2 class="card-title">Baking Schedule</h2>
-          <p class="card-subtitle">Backward-scheduled from ${escapeHtml(finishDate)} at ${finishClock} with parallel tracks</p>
+          <p class="card-subtitle">${
+            schedule.multiPickup
+              ? `Multi-pickup schedule (${schedule.pickupCount} pickup times · ${formatClock(schedule.earliestFinishMs)} to ${finishClock}) with parallel tracks`
+              : `Backward-scheduled from ${escapeHtml(finishDate)} at ${finishClock} with parallel tracks`
+          }</p>
         </div>
         <button class="btn btn-ghost btn-xs no-print" data-action="clear-step-checks">Reset checks</button>
       </div>
@@ -374,18 +487,24 @@ function renderScheduleCard(state, ing, schedule) {
           <div class="kpi-sub">${escapeHtml(startDay)}</div>
         </div>
         <div class="kpi-card">
-          <div class="kpi-label">${schedule.splitWaves ? 'Bake Flavored / Orig' : 'Oven Bake Starts'}</div>
+          <div class="kpi-label">${schedule.multiPickup ? 'First Bake Starts' : schedule.splitWaves ? 'Bake Flavored / Orig' : 'Oven Bake Starts'}</div>
           <div class="kpi-value">${bakeStartLabel}</div>
           <div class="kpi-sub">${
-            schedule.splitWaves && schedule.milestones.originalBakeStartMs
+            schedule.multiPickup
+              ? `${schedule.ovenRounds} oven rounds · ${escapeHtml(ing.trayPlan.layoutLabel)}`
+              : schedule.splitWaves && schedule.milestones.originalBakeStartMs
               ? `Fresh Orig: ${formatClock(schedule.milestones.originalBakeStartMs)} · ${escapeHtml(ing.trayPlan.layoutLabel)}`
               : `${escapeHtml(ing.trayPlan.layoutLabel)} · ${schedule.ovenRounds} ${schedule.ovenRounds === 1 ? 'round' : 'rounds'} · ${state.equipment.bakeTempF}°F`
           }</div>
         </div>
         <div class="kpi-card">
-          <div class="kpi-label">Target Finish</div>
-          <div class="kpi-value">${finishClock}</div>
-          <div class="kpi-sub">${escapeHtml(finishDate)}</div>
+          <div class="kpi-label">${schedule.multiPickup ? 'Pickups' : 'Target Finish'}</div>
+          <div class="kpi-value">${schedule.multiPickup ? formatClock(schedule.earliestFinishMs) : finishClock}</div>
+          <div class="kpi-sub">${
+            schedule.multiPickup
+              ? `Final: ${finishClock} · ${schedule.pickupCount} pickups`
+              : escapeHtml(finishDate)
+          }</div>
         </div>
         <div class="kpi-card">
           <div class="kpi-label">Total Elapsed</div>
@@ -454,14 +573,7 @@ function renderGanttChart(schedule) {
 
           // Add subtle vertical dividers for individual bake rounds
           let roundDividers = '';
-          const waveRounds =
-            s.id === 'baking'
-              ? schedule.bakeRounds
-              : s.id === 'baking_flavored'
-              ? schedule.flavoredBakeRounds
-              : s.id === 'baking_original'
-              ? schedule.originalBakeRounds
-              : [];
+          const waveRounds = schedule.roundsByStepId?.[s.id] || [];
           if (waveRounds.length > 1) {
             const n = waveRounds.length;
             roundDividers = Array.from({ length: n - 1 }, (_, idx) => {
@@ -470,11 +582,23 @@ function renderGanttChart(schedule) {
             }).join('');
           }
 
+          const shortKey = s.id.startsWith('baking_flav')
+            ? 'baking_flavored'
+            : s.id.startsWith('baking_orig')
+            ? 'baking_original'
+            : s.id.startsWith('cooling_')
+            ? 'cooling'
+            : s.id.startsWith('filling_')
+            ? 'filling'
+            : s.id.startsWith('packing_')
+            ? 'packing'
+            : s.id;
+
           const displayLabel =
             width >= 16
               ? s.name
               : width >= 5.5
-              ? SHORT_BAR_LABELS[s.id] || s.name
+              ? SHORT_BAR_LABELS[shortKey] || s.name
               : '';
 
           return `

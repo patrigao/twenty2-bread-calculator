@@ -1,7 +1,7 @@
 // Default recipes, flavor variations, equipment, and timing rules
 // Derived from the twenty2 spreadsheet (70g salt bread recipe) + baker specifications.
 
-export const SCHEMA_VERSION = 4;
+export const SCHEMA_VERSION = 5;
 
 export const DEFAULT_DOUGH_RECIPE = {
   name: '70g Salt Bread Dough',
@@ -334,11 +334,94 @@ export function getDefaultFinishDateTimeLocal() {
   return `${target.getFullYear()}-${pad(target.getMonth() + 1)}-${pad(target.getDate())}T${pad(target.getHours())}:${pad(target.getMinutes())}`;
 }
 
+export function createBox({
+  id = `box_${Date.now()}_${Math.floor(Math.random() * 10000)}`,
+  name = 'Box 1',
+  size = 6,
+  pickupTime = getDefaultFinishDateTimeLocal(),
+  items = {},
+} = {}) {
+  return {
+    id,
+    name,
+    size: Number(size) === 4 ? 4 : 6,
+    pickupTime,
+    items: { ...items },
+  };
+}
+
+/**
+ * Packs a legacy flavor count map into clean 6-pack / 4-pack boxes at a given pickup time.
+ */
+export function packCountsIntoBoxes(batchCounts, flavors, pickupTime) {
+  const queue = [];
+  for (const f of flavors) {
+    const qty = Math.max(0, Math.floor(Number(batchCounts?.[f.id]) || 0));
+    for (let i = 0; i < qty; i++) queue.push(f.id);
+  }
+  if (queue.length === 0) return [];
+
+  // Choose 6-packs and 4-packs cleanly
+  let sixCount = Math.floor(queue.length / 6);
+  let fourCount = 0;
+  let foundExact = false;
+  for (let s = sixCount; s >= 0; s--) {
+    const rem = queue.length - s * 6;
+    if (rem % 4 === 0) {
+      sixCount = s;
+      fourCount = rem / 4;
+      foundExact = true;
+      break;
+    }
+  }
+  if (!foundExact) {
+    const rem = queue.length - sixCount * 6;
+    fourCount = Math.ceil(rem / 4);
+  }
+
+  const sizes = [...Array(sixCount).fill(6), ...Array(fourCount).fill(4)];
+  const boxes = [];
+  let cursor = 0;
+  sizes.forEach((sz, idx) => {
+    const items = {};
+    for (let k = 0; k < sz && cursor < queue.length; k++) {
+      const fid = queue[cursor++];
+      items[fid] = (items[fid] || 0) + 1;
+    }
+    boxes.push(
+      createBox({
+        id: `box_migrated_${idx + 1}`,
+        name: `Box ${idx + 1}`,
+        size: sz,
+        pickupTime,
+        items,
+      })
+    );
+  });
+  return boxes;
+}
+
+export function createDefaultBoxes(pickupTime = getDefaultFinishDateTimeLocal()) {
+  // Default 48-bread drop: 6×6-pack + 3×4-pack (12 Orig, 12 Hojicha, 6 CB, 6 Ube, 6 BS, 6 MC)
+  return [
+    createBox({ id: 'box_1', name: 'Box 1', size: 6, pickupTime, items: { original: 2, hojicha: 2, cookie_butter: 1, ube: 1 } }),
+    createBox({ id: 'box_2', name: 'Box 2', size: 6, pickupTime, items: { original: 2, hojicha: 2, black_sesame: 1, milk_cream: 1 } }),
+    createBox({ id: 'box_3', name: 'Box 3', size: 6, pickupTime, items: { original: 2, hojicha: 2, cookie_butter: 1, ube: 1 } }),
+    createBox({ id: 'box_4', name: 'Box 4', size: 6, pickupTime, items: { original: 2, hojicha: 2, black_sesame: 1, milk_cream: 1 } }),
+    createBox({ id: 'box_5', name: 'Box 5', size: 6, pickupTime, items: { original: 2, cookie_butter: 2, ube: 1, black_sesame: 1 } }),
+    createBox({ id: 'box_6', name: 'Box 6', size: 6, pickupTime, items: { original: 2, hojicha: 1, ube: 1, black_sesame: 1, milk_cream: 1 } }),
+    createBox({ id: 'box_7', name: 'Box 7', size: 4, pickupTime, items: { hojicha: 1, cookie_butter: 1, ube: 1, milk_cream: 1 } }),
+    createBox({ id: 'box_8', name: 'Box 8', size: 4, pickupTime, items: { hojicha: 1, cookie_butter: 1, black_sesame: 1, milk_cream: 1 } }),
+    createBox({ id: 'box_9', name: 'Box 9', size: 4, pickupTime, items: { hojicha: 1, ube: 1, black_sesame: 1, milk_cream: 1 } }),
+  ];
+}
+
 export function createDefaultState() {
+  const defaultFinish = getDefaultFinishDateTimeLocal();
   return {
     schemaVersion: SCHEMA_VERSION,
-    targetFinish: getDefaultFinishDateTimeLocal(),
-    batchCounts: { ...DEFAULT_BATCH_COUNTS },
+    targetFinish: defaultFinish, // default pickup time for new boxes (5:00 PM)
+    boxes: createDefaultBoxes(defaultFinish),
     doughRecipe: structuredClone(DEFAULT_DOUGH_RECIPE),
     flavors: structuredClone(DEFAULT_FLAVORS),
     equipment: { ...DEFAULT_EQUIPMENT },

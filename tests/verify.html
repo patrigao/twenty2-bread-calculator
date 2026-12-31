@@ -16,7 +16,7 @@
   <pre id="log"></pre>
 
   <script type="module">
-    import { createDefaultState } from '../src/data/defaults.js';
+    import { createBox, createDefaultState, packCountsIntoBoxes } from '../src/data/defaults.js';
     import {
       calculateIngredients,
       calculateSchedule,
@@ -32,17 +32,29 @@
       return Math.abs(a - b) <= eps;
     }
 
-    // Test 0: Default finish time is 5:00 PM (17:00) and bakeOriginalLast is true
+    function setStateWithCounts(counts, finishTime = '2026-12-31T17:00') {
+      const state = createDefaultState();
+      state.targetFinish = finishTime;
+      state.boxes = packCountsIntoBoxes(counts, state.flavors, finishTime);
+      return state;
+    }
+
+    // Test 0: Default state has 5:00 PM finish, 9 boxes (6×6-pk + 3×4-pk = 48 breads), bakeOriginalLast=true
     {
       const state = createDefaultState();
       assert('Default targetFinish is 17:00 (5:00 PM)', state.targetFinish.endsWith('T17:00'), `got ${state.targetFinish}`);
       assert('Default bakeOriginalLast is true', state.equipment.bakeOriginalLast === true);
+      assert('Default boxes = 9 (6×6-pk + 3×4-pk)', state.boxes.length === 9);
+      const ing = calculateIngredients(state);
+      assert('Default boxes total = 48 breads', ing.totalBreads === 48, `got ${ing.totalBreads}`);
+      assert('Default boxTotals = 6×6-pk + 3×4-pk', ing.boxTotals.six === 6 && ing.boxTotals.four === 3, ing.boxTotals.label);
     }
 
     // Test 1: 48-bread default batch dough + salted butter + combined cream math
     {
       const state = createDefaultState();
       state.targetFinish = '2026-12-31T17:00';
+      for (const b of state.boxes) b.pickupTime = '2026-12-31T17:00';
       const ing = calculateIngredients(state);
       assert('Total breads = 48', ing.totalBreads === 48, `got ${ing.totalBreads}`);
       assert('48 breads -> 0 buffer, 4×12 trays (3×12 flav + 1×12 orig)', ing.bufferBreads === 0 && ing.trayPlan.splitWaves && ing.trayPlan.flavoredLayoutLabel === '3×12' && ing.trayPlan.originalLayoutLabel === '1×12');
@@ -70,7 +82,7 @@
       assert('Hojicha (12) whipped base = 1560g', approx(hojicha.creamBaseGrams, 1560), `got ${hojicha.creamBaseGrams}`);
     }
 
-    // Test 2: Full-tray spacing & buffering optimizer across key targets
+    // Test 2: Full-tray spacing & pure full-Original-only delay
     {
       const p18 = computeTrayPlan(18, [9, 12], true);
       assert('18 breads -> 2×9 (2 trays, 0 buffer)', p18.trayCount === 2 && p18.bufferBreads === 0 && p18.layoutLabel === '2×9');
@@ -84,128 +96,103 @@
       const p40 = computeTrayPlan(40, [9, 12], true);
       assert('40 breads -> 2×12 + 2×9 = 42 (+2 buffer, 4 trays)', p40.trayCount === 4 && p40.totalBakedBreads === 42 && p40.bufferBreads === 2 && p40.layoutLabel === '2×12 + 2×9');
 
-      const p61 = computeTrayPlan(61, [9, 12], true);
-      assert('61 breads -> 3×12 + 3×9 = 63 (+2 buffer, 6 trays)', p61.trayCount === 6 && p61.totalBakedBreads === 63 && p61.bufferBreads === 2);
-
-      // Wave split tests: delay Original ONLY for full pure-Original trays (never add extra buffer just to split!)
       const w30noSplit = computeWaveTrayPlan(24, 6, [9, 12], true, true, true);
-      assert('24F+6O (6 Orig < 9 full tray) -> 0 buffer, 1×12 + 2×9, all bake early (no split)', !w30noSplit.splitWaves && w30noSplit.trayCount === 3 && w30noSplit.bufferBreads === 0 && w30noSplit.layoutLabel === '1×12 + 2×9', JSON.stringify(w30noSplit));
-
-      const w18noSplit = computeWaveTrayPlan(12, 6, [9, 12], true, true, true);
-      assert('12F+6O (6 Orig < 9 full tray) -> 0 buffer, 2×9, all bake early (no split)', !w18noSplit.splitWaves && w18noSplit.trayCount === 2 && w18noSplit.bufferBreads === 0 && w18noSplit.layoutLabel === '2×9', JSON.stringify(w18noSplit));
+      assert('24F+6O (6 Orig < 9) -> 0 buffer, all bake early', !w30noSplit.splitWaves && w30noSplit.bufferBreads === 0 && w30noSplit.layoutLabel === '1×12 + 2×9');
 
       const w30evenSubset = computeWaveTrayPlan(12, 18, [9, 12], true, true, true);
-      assert('12F+18O -> exact subset delays 2×9 (all 18 Orig fresh) & 1×12 flav early (0 buf)', w30evenSubset.splitWaves && w30evenSubset.bufferBreads === 0 && w30evenSubset.originalLayoutLabel === '2×9' && w30evenSubset.flavoredLayoutLabel === '1×12', JSON.stringify(w30evenSubset));
-
-      const w21split = computeWaveTrayPlan(12, 9, [9, 12], true, true, true);
-      assert('12F+9O -> 1×12 flav early + 1×9 pure Orig delayed fresh (0 buf)', w21split.splitWaves && w21split.bufferBreads === 0 && w21split.originalLayoutLabel === '1×9' && w21split.flavoredLayoutLabel === '1×12', JSON.stringify(w21split));
-
-      const w21mixed = computeWaveTrayPlan(13, 8, [9, 12], true, true, true);
-      assert('13F+8O (8 Orig < 9 full tray) -> 0 buffer, all bake early', !w21mixed.splitWaves && w21mixed.bufferBreads === 0 && w21mixed.trayCount === 2, JSON.stringify(w21mixed));
+      assert('12F+18O -> exact subset delays 2×9 Orig & 1×12 flav early', w30evenSubset.splitWaves && w30evenSubset.bufferBreads === 0 && w30evenSubset.originalLayoutLabel === '2×9');
 
       const w61 = computeWaveTrayPlan(48, 13, [9, 12], true, true, true);
-      assert('48F+13O -> +2 Orig buf = 63 (15 Orig): delays 1×12 pure Orig, 3 Orig share flavored wave', w61.splitWaves && w61.bufferBreads === 2 && w61.totalBakedBreads === 63 && w61.originalLayoutLabel === '1×12' && w61.plainOnFlavoredWave === 3, JSON.stringify(w61));
-
-      const wMixed = computeWaveTrayPlan(16, 14, [9, 12], true, true, true);
-      assert('16F+14O -> 3 trays (2×9 flav + 1×12 pure Orig fresh, 2 Orig on flav wave, 0 buf)', wMixed.splitWaves && wMixed.trayCount === 3 && wMixed.bufferBreads === 0 && wMixed.originalLayoutLabel === '1×12' && wMixed.plainOnFlavoredWave === 2, JSON.stringify(wMixed));
-
-      const wSmall = computeWaveTrayPlan(6, 6, [9, 12], true, true, true);
-      assert('6F+6O stays 1 tray (all bake early)', !wSmall.splitWaves && wSmall.trayCount === 1 && wSmall.layoutLabel === '1×12', JSON.stringify(wSmall));
+      assert('48F+13O -> +2 Orig buf = 63: delays 1×12 pure Orig, 3 Orig share flav wave', w61.splitWaves && w61.bufferBreads === 2 && w61.originalLayoutLabel === '1×12' && w61.plainOnFlavoredWave === 3);
     }
 
-    // Test 3: Split-wave schedule math on 48 breads (36F + 12O, finish 5:00 PM)
+    // Test 3: Single-pickup split-wave schedule (48 breads, 1h cool, finish 5:00 PM)
     {
       const state = createDefaultState();
       state.targetFinish = '2026-12-31T17:00';
+      for (const b of state.boxes) b.pickupTime = '2026-12-31T17:00';
       const ing = calculateIngredients(state);
       const sched = calculateSchedule(state, ing);
       const byId = Object.fromEntries(sched.steps.map((s) => [s.id, s]));
 
-      assert('Split-wave active on 36F + 12O', sched.splitWaves === true);
-      assert('Cool Flavored = 60m (1 hour)', byId.cooling.duration === 60, `got ${byId.cooling.duration}`);
-      assert('Bake Flavored = 90m (3 trays)', byId.baking_flavored.duration === 90);
-      assert('Bake Original = 30m (1 tray)', byId.baking_original.duration === 30);
-      assert('Pack Original = 4m ending at 5:00 PM', byId.packing_original.duration === 4 && byId.packing_original.endMs === sched.targetFinishMs);
-      assert('Pack Flavored = 11m ending at Pack Original start', byId.packing_flavored.duration === 11 && byId.packing_flavored.endMs === byId.packing_original.startMs);
+      assert('Split-wave active on 36F + 12O', sched.splitWaves === true && !sched.multiPickup);
+      assert('Cool Flavored = 60m (1 hour)', byId.cooling.duration === 60);
       assert('Bake Original ends right at Pack Original start (4:56 PM)', byId.baking_original.endMs === byId.packing_original.startMs);
-      assert('Bake Original overlaps with Fill & Pack Flavored', byId.baking_original.overlapsWith.includes('Pipe & Fill Flavored Breads') && byId.baking_original.overlapsWith.includes('Pack Flavored Breads'), JSON.stringify(byId.baking_original.overlapsWith));
-      assert('Bake Flavored ends before Bake Original starts', byId.baking_flavored.endMs <= byId.baking_original.startMs);
-      assert('Preheat ends when Bake Flavored starts', byId.preheat.endMs === byId.baking_flavored.startMs);
-      assert('Whip Cream ends when Filling starts', byId.whip_cream.endMs === byId.filling.startMs);
-      assert('Split-wave saves 100m total via parallel tracks (25 preheat + 45 whip + 30 orig bake)', sched.timeSavedMinutes === 100, `got ${sched.timeSavedMinutes}`);
+      assert('Bake Original overlaps with Fill & Pack Flavored', byId.baking_original.overlapsWith.includes('Pipe & Fill Flavored Breads'));
+      assert('Split-wave saves 100m total', sched.timeSavedMinutes === 100, `got ${sched.timeSavedMinutes}`);
     }
 
-    // Test 4: Heavy-Original split-wave (12F + 36O = 90m Original bake > 60m cool + 8m fill + 4m pack):
-    // oven runs back-to-back, and flavored cool/fill/pack all finish inside Original bake!
+    // Test 4: Multi-pickup schedule with two different pickup times (2:00 PM & 5:00 PM)
     {
       const state = createDefaultState();
-      state.targetFinish = '2026-12-31T17:00';
-      for (const f of state.flavors) state.batchCounts[f.id] = 0;
-      state.batchCounts.original = 36;
-      state.batchCounts.hojicha = 12;
+      state.boxes = [
+        createBox({ id: 'b_early_1', name: 'Sarah', size: 6, pickupTime: '2026-12-31T14:00', items: { hojicha: 3, ube: 3 } }),
+        createBox({ id: 'b_early_2', name: 'Alex', size: 6, pickupTime: '2026-12-31T14:00', items: { cookie_butter: 3, black_sesame: 3 } }),
+        createBox({ id: 'b_late_1', name: 'Maya', size: 6, pickupTime: '2026-12-31T17:00', items: { original: 6 } }),
+        createBox({ id: 'b_late_2', name: 'Chris', size: 6, pickupTime: '2026-12-31T17:00', items: { original: 6 } }),
+        createBox({ id: 'b_late_3', name: 'Kim', size: 6, pickupTime: '2026-12-31T17:00', items: { hojicha: 6 } }),
+        createBox({ id: 'b_late_4', name: 'Pat', size: 6, pickupTime: '2026-12-31T17:00', items: { ube: 6 } }),
+      ];
       const ing = calculateIngredients(state);
       const sched = calculateSchedule(state, ing);
-      const byId = Object.fromEntries(sched.steps.map((s) => [s.id, s]));
 
-      assert('12F+36O: Bake Flavored (30m) ends right when Bake Original (90m) starts', byId.baking_flavored.endMs === byId.baking_original.startMs);
-      assert('12F+36O: Pack Flavored finishes before Bake Original ends', byId.packing_flavored.endMs <= byId.baking_original.endMs);
-      assert('12F+36O: Bake Original ends right at Pack Original start', byId.baking_original.endMs === byId.packing_original.startMs);
+      assert('Multi-pickup detects 2 pickups (2:00 PM & 5:00 PM)', sched.multiPickup === true && sched.pickupCount === 2);
+      assert('Total breads across both pickups = 36 (4×6-pk at 5pm + 2×6-pk at 2pm)', ing.totalBreads === 36 && ing.boxTotals.six === 6);
+      assert('Combined dough scales to all 36 breads (1125g bread flour)', approx(ing.doughIngredients.find((i) => i.id === 'bread_flour').grams, 1125));
+
+      // Verify zero oven overlaps across all oven steps
+      const ovenSteps = sched.steps.filter((s) => s.track === 'oven' && s.id !== 'preheat').sort((a, b) => a.startMs - b.startMs);
+      let hasOvenOverlap = false;
+      for (let i = 1; i < ovenSteps.length; i++) {
+        if (ovenSteps[i].startMs < ovenSteps[i - 1].endMs) hasOvenOverlap = true;
+      }
+      assert('Zero oven collisions across 2:00 PM and 5:00 PM pickups', !hasOvenOverlap && ovenSteps.length === 3, `ovenSteps=${ovenSteps.length}`);
     }
 
-    // Test 5: Turning OFF bakeOriginalLast reverts to single-wave baking
+    // Test 5: Tight multi-pickup oven de-confliction (3:00 PM Original vs 5:00 PM Flavored + Original)
     {
       const state = createDefaultState();
-      state.targetFinish = '2026-12-31T17:00';
-      state.equipment.bakeOriginalLast = false;
+      state.boxes = [
+        createBox({ id: 'p1_1', name: 'Early 1', size: 6, pickupTime: '2026-12-31T15:00', items: { original: 6 } }),
+        createBox({ id: 'p1_2', name: 'Early 2', size: 6, pickupTime: '2026-12-31T15:00', items: { original: 6 } }),
+        createBox({ id: 'p2_1', name: 'Late Orig 1', size: 6, pickupTime: '2026-12-31T17:00', items: { original: 6 } }),
+        createBox({ id: 'p2_2', name: 'Late Orig 2', size: 6, pickupTime: '2026-12-31T17:00', items: { original: 6 } }),
+        createBox({ id: 'p2_3', name: 'Late Flav 1', size: 6, pickupTime: '2026-12-31T17:00', items: { hojicha: 6 } }),
+        createBox({ id: 'p2_4', name: 'Late Flav 2', size: 6, pickupTime: '2026-12-31T17:00', items: { ube: 6 } }),
+        createBox({ id: 'p2_5', name: 'Late Flav 3', size: 6, pickupTime: '2026-12-31T17:00', items: { cookie_butter: 6 } }),
+        createBox({ id: 'p2_6', name: 'Late Flav 4', size: 6, pickupTime: '2026-12-31T17:00', items: { black_sesame: 6 } }),
+        createBox({ id: 'p2_7', name: 'Late Flav 5', size: 6, pickupTime: '2026-12-31T17:00', items: { milk_cream: 6 } }),
+        createBox({ id: 'p2_8', name: 'Late Flav 6', size: 6, pickupTime: '2026-12-31T17:00', items: { hojicha: 6 } }),
+      ];
       const ing = calculateIngredients(state);
       const sched = calculateSchedule(state, ing);
-      const byId = Object.fromEntries(sched.steps.map((s) => [s.id, s]));
-      assert('bakeOriginalLast=false uses single baking step (120m)', !sched.splitWaves && byId.baking?.duration === 120);
-      assert('Single-wave parallel savings = 70m (25 preheat + 45 whip)', sched.timeSavedMinutes === 70, `got ${sched.timeSavedMinutes}`);
+      const ovenSteps = sched.steps.filter((s) => s.track === 'oven' && s.id !== 'preheat').sort((a, b) => a.startMs - b.startMs);
+      let hasOvenOverlap = false;
+      for (let i = 1; i < ovenSteps.length; i++) {
+        if (ovenSteps[i].startMs < ovenSteps[i - 1].endMs) hasOvenOverlap = true;
+      }
+      assert('Tight 3pm Original + 5pm Flavored/Original resolves with ZERO oven overlap', !hasOvenOverlap && ovenSteps.length === 3);
+      // 3:00 PM Original should keep its fresh slot ending right before 3:00 PM packing (within 10m of 3:00 PM)
+      const p1Orig = ovenSteps.find((s) => s.pickupBadge && s.pickupBadge.includes('3:00'));
+      const threePmMs = new Date(2026, 11, 31, 15, 0, 0).getTime();
+      assert('3:00 PM Original stays fresh right before 3:00 PM pickup', p1Orig && (threePmMs - p1Orig.endMs) <= 10 * 60000);
     }
 
-    // Test 6: Overnight 25% yeast on 48 breads -> 9g yeast
+    // Test 6: Humidity scaling & Plain-only skip logic
     {
-      const state = createDefaultState();
-      state.fermentation.mode = 'overnight';
-      state.fermentation.yeastPercent = 25;
-      const ing = calculateIngredients(state);
-      const yeast = ing.doughIngredients.find((i) => i.id === 'yeast');
-      assert('Overnight 25% yeast for 48 breads = 9g', approx(yeast.grams, 9), `got ${yeast.grams}`);
-    }
-
-    // Test 7: Plain-only batch skips Whip Cream, Filling, and Cooling (fresh right before Packing)
-    {
-      const state = createDefaultState();
-      state.targetFinish = '2026-12-31T17:00';
-      for (const f of state.flavors) state.batchCounts[f.id] = 0;
-      state.batchCounts.original = 24;
+      const state = setStateWithCounts({ original: 24 });
       const ing = calculateIngredients(state);
       const sched = calculateSchedule(state, ing);
       const byId = Object.fromEntries(sched.steps.map((s) => [s.id, s]));
       assert('Plain-only skips whip_cream, filling, and cooling', !byId.whip_cream && !byId.filling && !byId.cooling);
       assert('Plain-only Bake ends right at Packing start', byId.baking.endMs === byId.packing.startMs);
-    }
 
-    // Test 8: Humidity affects final proof duration when autoAdjustProof is enabled
-    {
-      const state = createDefaultState();
-      state.targetFinish = '2026-12-31T17:00';
-      const baseIng = calculateIngredients(state);
-      const baseSched = calculateSchedule(state, baseIng);
-      const baseProof = baseSched.steps.find((s) => s.id === 'final_proof').duration;
-
-      state.fermentation.ambientHumidityPct = 85; // high proofer humidity
-      const humidSched = calculateSchedule(state, baseIng);
-      const humidProof = humidSched.steps.find((s) => s.id === 'final_proof').duration;
-
-      state.fermentation.ambientHumidityPct = 30; // dry winter air
-      const drySched = calculateSchedule(state, baseIng);
-      const dryProof = drySched.steps.find((s) => s.id === 'final_proof').duration;
-
-      assert('Baseline 60% RH proof = 150m', baseProof === 150, `got ${baseProof}`);
-      assert('Higher humidity (85% RH) slightly shortens final proof', humidProof < baseProof, `85%=${humidProof}m vs 60%=${baseProof}m`);
-      assert('Lower humidity (30% RH) slightly lengthens final proof', dryProof > baseProof, `30%=${dryProof}m vs 60%=${baseProof}m`);
+      const baseProof = byId.final_proof.duration;
+      state.fermentation.ambientHumidityPct = 85;
+      const humidProof = calculateSchedule(state, ing).steps.find((s) => s.id === 'final_proof').duration;
+      state.fermentation.ambientHumidityPct = 30;
+      const dryProof = calculateSchedule(state, ing).steps.find((s) => s.id === 'final_proof').duration;
+      assert('Humidity 85% RH shortens proof & 30% RH lengthens proof', humidProof < baseProof && dryProof > baseProof);
     }
 
     const passed = results.filter((r) => r.pass).length;

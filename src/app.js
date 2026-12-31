@@ -1,5 +1,6 @@
 // Application entry point: connects state store, calculation engine, and interactive DOM events.
 
+import { createBox, createDefaultBoxes } from './data/defaults.js';
 import { calculateIngredients, calculateSchedule } from './engine/calculator.js';
 import { createStore } from './state/store.js';
 import { buildBakeSheetText } from './ui/exportText.js';
@@ -126,27 +127,15 @@ printBtn.addEventListener('click', () => {
   setTimeout(() => window.print(), 60);
 });
 
-// Helper: apply a total batch preset proportionally (or distribute across classic + cream flavors)
-function applyBatchPreset(state, targetTotal) {
-  const presets = {
-    18: { original: 6, hojicha: 6, ube: 6 },
-    30: { original: 6, hojicha: 6, cookie_butter: 6, ube: 6, black_sesame: 6 },
-    48: { original: 12, hojicha: 12, cookie_butter: 6, ube: 6, black_sesame: 6, milk_cream: 6 },
-    61: { original: 13, hojicha: 12, cookie_butter: 12, ube: 12, black_sesame: 12 },
-  };
-  for (const f of state.flavors) {
-    state.batchCounts[f.id] = 0;
-  }
-  const map = presets[targetTotal];
-  if (map) {
-    for (const [fid, qty] of Object.entries(map)) {
-      if (state.flavors.some((f) => f.id === fid)) {
-        state.batchCounts[fid] = qty;
-      }
-    }
-  } else if (state.flavors.length > 0) {
-    state.batchCounts[state.flavors[0].id] = targetTotal;
-  }
+// Helper: replace the time portion (HH:mm) on an existing datetime-local string
+function setHourOnDateTimeLocal(dateTimeStr, hour24) {
+  const [datePart] = (dateTimeStr || '').split('T');
+  const pad = (n) => String(n).padStart(2, '0');
+  const fallbackDate = new Date();
+  const dPart =
+    datePart ||
+    `${fallbackDate.getFullYear()}-${pad(fallbackDate.getMonth() + 1)}-${pad(fallbackDate.getDate())}`;
+  return `${dPart}T${pad(hour24)}:00`;
 }
 
 // Delegated click handler
@@ -186,26 +175,115 @@ root.addEventListener('click', (e) => {
     return;
   }
 
-  if (action === 'delta-flavor') {
-    const fid = el.dataset.flavorId;
-    const delta = Number(el.dataset.delta);
+  if (action === 'apply-default-time-all') {
     store.update((s) => {
-      const current = Math.max(0, Math.floor(Number(s.batchCounts[fid]) || 0));
-      s.batchCounts[fid] = Math.max(0, current + delta);
+      for (const box of s.boxes) {
+        box.pickupTime = s.targetFinish;
+      }
+    });
+    showToast('Updated pickup time for all boxes');
+    return;
+  }
+
+  if (action === 'add-box') {
+    const size = Number(el.dataset.size) === 4 ? 4 : 6;
+    store.update((s) => {
+      const nextNum = s.boxes.length + 1;
+      s.boxes.push(
+        createBox({
+          name: `Box ${nextNum}`,
+          size,
+          pickupTime: s.targetFinish,
+          items: {},
+        })
+      );
     });
     return;
   }
 
-  if (action === 'apply-preset') {
-    const total = Number(el.dataset.preset);
-    store.update((s) => applyBatchPreset(s, total));
-    showToast(`Loaded ${total}-bread batch preset`);
+  if (action === 'duplicate-box') {
+    const bid = el.dataset.boxId;
+    store.update((s) => {
+      const idx = s.boxes.findIndex((b) => b.id === bid);
+      if (idx === -1) return;
+      const src = s.boxes[idx];
+      const copy = createBox({
+        name: `${src.name} (copy)`,
+        size: src.size,
+        pickupTime: src.pickupTime,
+        items: { ...src.items },
+      });
+      s.boxes.splice(idx + 1, 0, copy);
+    });
     return;
   }
 
-  if (action === 'clear-batch') {
+  if (action === 'delete-box') {
+    const bid = el.dataset.boxId;
     store.update((s) => {
-      for (const f of s.flavors) s.batchCounts[f.id] = 0;
+      s.boxes = s.boxes.filter((b) => b.id !== bid);
+    });
+    return;
+  }
+
+  if (action === 'clear-box-items') {
+    const bid = el.dataset.boxId;
+    store.update((s) => {
+      const box = s.boxes.find((b) => b.id === bid);
+      if (box) box.items = {};
+    });
+    return;
+  }
+
+  if (action === 'set-box-size') {
+    const bid = el.dataset.boxId;
+    const size = Number(el.dataset.size) === 4 ? 4 : 6;
+    store.update((s) => {
+      const box = s.boxes.find((b) => b.id === bid);
+      if (box) box.size = size;
+    });
+    return;
+  }
+
+  if (action === 'set-box-hour') {
+    const bid = el.dataset.boxId;
+    const hour = Number(el.dataset.hour);
+    store.update((s) => {
+      const box = s.boxes.find((b) => b.id === bid);
+      if (box) {
+        box.pickupTime = setHourOnDateTimeLocal(box.pickupTime || s.targetFinish, hour);
+      }
+    });
+    return;
+  }
+
+  if (action === 'delta-box-item') {
+    const bid = el.dataset.boxId;
+    const fid = el.dataset.flavorId;
+    const delta = Number(el.dataset.delta);
+    store.update((s) => {
+      const box = s.boxes.find((b) => b.id === bid);
+      if (!box) return;
+      if (!box.items) box.items = {};
+      const cur = Math.max(0, Math.floor(Number(box.items[fid]) || 0));
+      const next = Math.max(0, cur + delta);
+      if (next === 0) delete box.items[fid];
+      else box.items[fid] = next;
+    });
+    return;
+  }
+
+  if (action === 'load-sample-boxes') {
+    store.update((s) => {
+      s.boxes = createDefaultBoxes(s.targetFinish);
+    });
+    showToast('Loaded sample 48-bread drop (6×6-pk + 3×4-pk)');
+    return;
+  }
+
+  if (action === 'clear-all-boxes') {
+    store.update((s) => {
+      s.boxes = [];
     });
     return;
   }
@@ -262,7 +340,6 @@ root.addEventListener('click', (e) => {
           { id: `fl_${Date.now() + 2}`, name: 'Flavoring', gramsPerBread: 5, unit: 'g', isCreamBase: false },
         ],
       });
-      s.batchCounts[newId] = 0;
     });
     showToast('Added new flavor');
     return;
@@ -272,7 +349,9 @@ root.addEventListener('click', (e) => {
     const fid = el.dataset.flavorId;
     store.update((s) => {
       s.flavors = s.flavors.filter((f) => f.id !== fid);
-      delete s.batchCounts[fid];
+      for (const box of s.boxes) {
+        if (box.items) delete box.items[fid];
+      }
     });
     showToast('Removed flavor');
     return;
@@ -411,11 +490,20 @@ root.addEventListener('change', (e) => {
     return;
   }
 
-  if (action === 'set-flavor-count') {
-    const fid = el.dataset.flavorId;
-    const val = Math.max(0, Math.floor(Number(el.value) || 0));
+  if (action === 'set-box-name') {
+    const bid = el.dataset.boxId;
     store.update((s) => {
-      s.batchCounts[fid] = val;
+      const box = s.boxes.find((b) => b.id === bid);
+      if (box) box.name = el.value.trim() || 'Box';
+    });
+    return;
+  }
+
+  if (action === 'set-box-time') {
+    const bid = el.dataset.boxId;
+    store.update((s) => {
+      const box = s.boxes.find((b) => b.id === bid);
+      if (box && el.value) box.pickupTime = el.value;
     });
     return;
   }
