@@ -126,7 +126,8 @@
       assert('Split-wave active on 36F + 12O', sched.splitWaves === true && !sched.multiPickup);
       assert('Cool Flavored = 60m (1 hour)', byId.cooling.duration === 60);
       assert('Whip Cream runs during Final Proof (ends at Bake Flavored start)', byId.whip_cream.endMs === byId.baking_flavored.startMs && byId.whip_cream.overlapsWith.includes('Final Proof'));
-      assert('Bake Original ends right at Pack Original start (4:56 PM)', byId.baking_original.endMs === byId.packing_original.startMs);
+      assert('Packing finishes 15m before pickup (4:45 PM for 5:00 PM pickup)', byId.packing_original.endMs === sched.targetFinishMs - 15 * 60000 && byId.pickup_buffer.duration === 15);
+      assert('Bake Original ends right at Pack Original start (4:41 PM)', byId.baking_original.endMs === byId.packing_original.startMs);
       assert('Bake Original overlaps with Fill & Pack Flavored', byId.baking_original.overlapsWith.includes('Pipe & Fill Flavored Breads'));
       assert('Split-wave saves 100m total', sched.timeSavedMinutes === 100, `got ${sched.timeSavedMinutes}`);
     }
@@ -181,10 +182,10 @@
         if (ovenSteps[i].startMs < ovenSteps[i - 1].endMs) hasOvenOverlap = true;
       }
       assert('Tight 3pm Original + 5pm Flavored/Original resolves with ZERO oven overlap', !hasOvenOverlap && ovenSteps.length === 3);
-      // 3:00 PM Original should keep its fresh slot ending right before 3:00 PM packing (within 10m of 3:00 PM)
+      // 3:00 PM Original should keep its fresh slot ending right before 3:00 PM packing + 15m pickup buffer (within 25m of 3:00 PM)
       const p1Orig = ovenSteps.find((s) => s.pickupBadge && s.pickupBadge.includes('3:00'));
       const threePmMs = parsePacificDateTimeMs('2026-12-31T15:00');
-      assert('3:00 PM Original stays fresh right before 3:00 PM pickup', p1Orig && (threePmMs - p1Orig.endMs) <= 10 * 60000);
+      assert('3:00 PM Original finishes right before packing + 15m pre-pickup buffer', p1Orig && (threePmMs - p1Orig.endMs) <= 25 * 60000, `diff=${p1Orig ? (threePmMs - p1Orig.endMs)/60000 : 'none'}m`);
     }
 
     // Test 6b: Pacific Time (PST) parsing & formatting
@@ -212,7 +213,7 @@
       const sched = calculateSchedule(state, ing);
       const byId = Object.fromEntries(sched.steps.map((s) => [s.id, s]));
       assert('Plain-only skips whip_cream, filling, and cooling', !byId.whip_cream && !byId.filling && !byId.cooling);
-      assert('Plain-only Bake ends right at Packing start', byId.baking.endMs === byId.packing.startMs);
+      assert('Plain-only Packing ends 15m before pickup & Bake ends right at Packing start', byId.packing.endMs === sched.targetFinishMs - 15 * 60000 && byId.baking.endMs === byId.packing.startMs);
 
       const baseProof = byId.final_proof.duration;
       state.fermentation.ambientHumidityPct = 85;

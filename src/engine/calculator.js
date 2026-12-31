@@ -1163,6 +1163,7 @@ export function calculateSchedule(state, ingredientSummary) {
   }
 
   // Standard single-wave parallel schedule
+  const bufferMins = Math.max(0, Number(equipment.pickupBufferMinutes ?? 15) || 0);
   const mainChainDefs = [];
   const parallelDefs = [];
 
@@ -1228,6 +1229,21 @@ export function calculateSchedule(state, ingredientSummary) {
         parallelDefs.push({ ...step, sourceStepId: step.id, duration, formulaNote });
       }
     }
+  }
+
+  if (bufferMins > 0) {
+    mainChainDefs.push({
+      id: 'pickup_buffer',
+      sourceStepId: 'pickup_buffer',
+      name: 'Ready / Pickup Buffer',
+      track: 'packing',
+      enabled: true,
+      duration: bufferMins,
+      formulaNote: `${bufferMins}m buffer before pickup`,
+      notes: `Packing finishes ${bufferMins}m before pickup so orders are staged and ready early.`,
+      anchor: 'dough_chain',
+      isBuffer: true,
+    });
   }
 
   let cursorMs = targetFinishMs;
@@ -1359,6 +1375,25 @@ function calculateSplitWaveSchedule(
 
   const byDefId = new Map(steps.map((s) => [s.id, s]));
   const scheduled = [];
+  const bufferMins = Math.max(0, Number(state.equipment.pickupBufferMinutes ?? 15) || 0);
+  const packDeadlineMs = targetFinishMs - bufferMins * MS_PER_MIN;
+
+  if (bufferMins > 0) {
+    scheduled.push({
+      id: 'pickup_buffer',
+      sourceStepId: 'pickup_buffer',
+      name: 'Ready / Pickup Buffer',
+      track: 'packing',
+      duration: bufferMins,
+      formulaNote: `${bufferMins}m buffer before pickup`,
+      notes: `Packing finishes ${bufferMins}m before pickup so orders are staged and ready early.`,
+      startMs: packDeadlineMs,
+      endMs: targetFinishMs,
+      isParallel: false,
+      isBuffer: true,
+      overlapsWith: [],
+    });
+  }
 
   const packDef = byDefId.get('packing');
   let packOrigMins = 0;
@@ -1374,7 +1409,7 @@ function calculateSplitWaveSchedule(
     }
   }
 
-  const packOrigEndMs = targetFinishMs;
+  const packOrigEndMs = packDeadlineMs;
   const packOrigStartMs = packOrigEndMs - packOrigMins * MS_PER_MIN;
 
   if (packOrigMins > 0) {
@@ -1647,6 +1682,7 @@ function calculateMultiPickupSchedule(state, ingredientSummary, traysPerOvenLoad
 
   const earliestFinishMs = activePickups[0].finishMs;
   const targetFinishMs = activePickups[activePickups.length - 1].finishMs;
+  const bufferMins = Math.max(0, Number(equipment.pickupBufferMinutes ?? 15) || 0);
 
   // 1. Pre-compute per-pickup step durations & desired bake deadlines
   const pickupPlans = activePickups.map((p, idx) => {
@@ -1685,7 +1721,7 @@ function calculateMultiPickupSchedule(state, ingredientSummary, traysPerOvenLoad
       packFlavMins = packTotal;
     }
 
-    const packOrigEndMs = p.finishMs;
+    const packOrigEndMs = p.finishMs - bufferMins * MS_PER_MIN;
     const packOrigStartMs = packOrigEndMs - packOrigMins * MS_PER_MIN;
     const packFlavEndMs = packOrigStartMs;
     const packFlavStartMs = packFlavEndMs - packFlavMins * MS_PER_MIN;
@@ -1921,6 +1957,25 @@ function calculateMultiPickupSchedule(state, ingredientSummary, traysPerOvenLoad
         startMs: pp.packOrigStartMs,
         endMs: pp.packOrigEndMs,
         isParallel: false,
+        overlapsWith: [],
+      });
+    }
+
+    if (bufferMins > 0) {
+      scheduled.push({
+        id: `pickup_buffer_${p.id}`,
+        sourceStepId: 'pickup_buffer',
+        pickupId: p.id,
+        pickupBadge: pBadge,
+        name: `Ready / Pickup Buffer · ${p.name}`,
+        track: 'packing',
+        duration: bufferMins,
+        formulaNote: `${bufferMins}m buffer before ${formatClock(p.finishMs)}`,
+        notes: `Packing finishes ${bufferMins}m early for ${pBadge}.`,
+        startMs: pp.packOrigEndMs,
+        endMs: p.finishMs,
+        isParallel: false,
+        isBuffer: true,
         overlapsWith: [],
       });
     }

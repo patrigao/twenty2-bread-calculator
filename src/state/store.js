@@ -34,6 +34,9 @@ function migrateState(parsed) {
   if (typeof mergedEquipment.poolLatePickupsAfter5pm !== 'boolean') {
     mergedEquipment.poolLatePickupsAfter5pm = true;
   }
+  if (!Number.isFinite(Number(mergedEquipment.pickupBufferMinutes))) {
+    mergedEquipment.pickupBufferMinutes = 15;
+  }
   delete mergedEquipment.traySize;
 
   let targetFinish = parsed.targetFinish || fallback.targetFinish;

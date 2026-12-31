@@ -949,6 +949,7 @@ const SHORT_BAR_LABELS = {
   packing: 'Pack',
   packing_flavored: 'Pack',
   packing_original: 'Pack',
+  pickup_buffer: 'Buffer',
 };
 
 function renderGanttChart(schedule) {
@@ -998,6 +999,8 @@ function renderGanttChart(schedule) {
             ? 'cooling'
             : s.id.startsWith('filling_')
             ? 'filling'
+            : s.id.startsWith('pickup_buffer')
+            ? 'pickup_buffer'
             : s.id.startsWith('packing_')
             ? 'packing'
             : s.id;
@@ -1011,7 +1014,7 @@ function renderGanttChart(schedule) {
 
           return `
             <div
-              class="gantt-bar ${s.isParallel ? 'is-parallel' : ''}"
+              class="gantt-bar ${s.isParallel ? 'is-parallel' : ''} ${s.isBuffer ? 'is-buffer' : ''}"
               data-track="${trackId}"
               style="left:${left.toFixed(2)}%; width:${width.toFixed(2)}%; ${displayLabel ? '' : 'padding:0;'}"
               title="${escapeHtml(tooltip)}"
@@ -1329,8 +1332,8 @@ function renderPreferencesSummaryCard(state) {
       detail: `Final proof baseline is ${proofStep?.baseMinutes ?? 150}m (${((proofStep?.baseMinutes ?? 150) / 60).toFixed(1)}h) at ${equipment.referenceTempF}°F, ${equipment.referenceHumidityPct ?? 60}% RH, 100% yeast (auto-scaled when enabled). Overnight mode defaults to 25% yeast + ${fermentation.overnightChillHours}h fridge chill + ${fermentation.overnightWarmupMinutes}m morning warm-up.`,
     },
     {
-      title: 'Batch-Scaled Step Durations',
-      detail: `Mixing ${stepMap.get('mixing')?.baseMinutes ?? 15}m/mixer batch · Bulk rise ${stepMap.get('bulk_rise')?.baseMinutes ?? 60}m fixed · Shaping ${shapeStep?.baseMinutes ?? 60}m/${shapeStep?.referenceBatch ?? 48} breads · Filling ${fillStep?.baseMinutes ?? 30}m/${fillStep?.referenceBatch ?? 48} filled · Packing ${packStep?.baseMinutes ?? 15}m/${packStep?.referenceBatch ?? 48} breads.`,
+      title: 'Batch-Scaled Step Durations & Pickup Buffer',
+      detail: `Mixing ${stepMap.get('mixing')?.baseMinutes ?? 15}m/mixer batch · Bulk rise ${stepMap.get('bulk_rise')?.baseMinutes ?? 60}m fixed · Shaping ${shapeStep?.baseMinutes ?? 60}m/${shapeStep?.referenceBatch ?? 48} breads · Filling ${fillStep?.baseMinutes ?? 30}m/${fillStep?.referenceBatch ?? 48} filled · Packing ${packStep?.baseMinutes ?? 15}m/${packStep?.referenceBatch ?? 48} breads · Packing finishes ${equipment.pickupBufferMinutes ?? 15}m before pickup.`,
     },
     {
       title: 'Orders, Timezone & Daily History',
@@ -1489,6 +1492,11 @@ function renderEquipmentConfigCard(state) {
             <input id="cfg-ref-hum" type="number" class="input" style="flex:1;" min="10" max="100" step="1" data-action="set-equip-field" data-field="referenceHumidityPct" value="${equipment.referenceHumidityPct ?? 60}" title="Baseline proof humidity (% RH)" />
           </div>
           <span class="field-help">Reference temp &amp; humidity where Final Proof takes its base duration (default 73°F, 60% RH = 2.5 hrs).</span>
+        </div>
+        <div class="field-card">
+          <label for="cfg-pickup-buf">Pre-Pickup Buffer (minutes)</label>
+          <input id="cfg-pickup-buf" type="number" class="input" min="0" max="120" step="5" data-action="set-equip-field" data-field="pickupBufferMinutes" value="${equipment.pickupBufferMinutes ?? 15}" />
+          <span class="field-help">Packing finishes this many minutes before each pickup time (default 15m).</span>
         </div>
         <div class="field-card">
           <label for="cfg-bake-temp">Oven Bake Temperature (°F)</label>

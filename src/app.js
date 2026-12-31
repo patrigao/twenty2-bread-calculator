@@ -804,7 +804,8 @@ root.addEventListener('change', (e) => {
     const val = Number(el.value);
     if (!Number.isFinite(val)) return;
     store.update((s) => {
-      s.equipment[field] = Math.max(field === 'mixerMaxBreads' ? 0 : 1, val);
+      const minVal = field === 'mixerMaxBreads' || field === 'pickupBufferMinutes' ? 0 : 1;
+      s.equipment[field] = Math.max(minVal, val);
     });
     return;
   }

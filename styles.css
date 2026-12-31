@@ -1368,6 +1368,13 @@ textarea {
   );
 }
 
+.gantt-bar.is-buffer {
+  background: #e2eee6 !important;
+  color: #28573e;
+  border: 1px dashed #6da685;
+  box-shadow: none;
+}
+
 .gantt-round-divider {
   position: absolute;
   top: 0;
