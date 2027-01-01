@@ -387,6 +387,26 @@ root.addEventListener('click', (e) => {
     return;
   }
 
+  if (action === 'toggle-section-collapse') {
+    const key = el.dataset.section;
+    const allowed = new Set([
+      'boxesCollapsed',
+      'notesCollapsed',
+      'controlsCollapsed',
+      'menuCollapsed',
+      'scheduleCollapsed',
+      'ingredientsCollapsed',
+    ]);
+    if (!allowed.has(key)) return;
+    store.update(
+      (s) => {
+        s.ui[key] = !s.ui[key];
+      },
+      { affectsDay: false }
+    );
+    return;
+  }
+
   if (action === 'toggle-boxes-collapse') {
     store.update(
       (s) => {

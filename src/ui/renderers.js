@@ -56,6 +56,7 @@ export function renderPlannerView(state, ing, schedule, uiLocal, context = {}) {
   return `
     ${renderBakeDayBar(state, masterState, daysList, viewingDay, uiLocal)}
     ${viewingDay ? renderHistoricalBanner(viewingDay, masterState, state.ui.showRecipeRef) : ''}
+    ${renderNotesCard(state, masterState, isReadOnly)}
     ${renderControlsCard(state, ing, schedule, isReadOnly)}
     ${renderFlavorMenuCard(state, isReadOnly)}
     ${renderBoxesPlannerCard(state, ing, schedule, isReadOnly, uiLocal)}
@@ -70,7 +71,6 @@ export function renderPlannerView(state, ing, schedule, uiLocal, context = {}) {
              ${renderIngredientsCard(state, ing, uiLocal, isReadOnly)}
            </div>`
     }
-    ${renderNotesCard(state, masterState, isReadOnly)}
   `;
 }
 
@@ -324,23 +324,36 @@ function renderFlavorMenuCard(state, isReadOnly) {
     })
     .join('');
 
+  const collapsed = Boolean(state.ui?.menuCollapsed);
+
   return `
     <section class="card no-print" style="padding:15px 20px;">
-      <div class="card-header" style="margin-bottom:10px;">
+      <div class="card-header" style="${collapsed ? 'margin-bottom:0;' : 'margin-bottom:10px;'}">
         <div>
           <h2 class="card-title" style="font-size:16.5px;">Day's Flavor Menu <span class="pill" style="margin-left:6px;">${enabledCount} of ${state.flavors.length} shown</span></h2>
-          <p class="card-subtitle">Pick the flavors offered for this bake day — unselected flavors stay hidden inside order boxes.</p>
+          ${
+            collapsed
+              ? ''
+              : `<p class="card-subtitle">Pick the flavors offered for this bake day — unselected flavors stay hidden inside order boxes.</p>`
+          }
         </div>
-        ${
-          !isReadOnly
-            ? `<div class="preset-row">
-                 <button class="btn btn-ghost btn-xs" data-action="menu-select-all">Show All</button>
-                 <button class="btn btn-ghost btn-xs" data-action="menu-select-configured">Configured Only</button>
-               </div>`
-            : ''
-        }
+        <div class="preset-row">
+          <button
+            type="button"
+            class="btn btn-secondary btn-xs"
+            data-action="toggle-section-collapse"
+            data-section="menuCollapsed"
+            aria-expanded="${!collapsed}"
+          >${collapsed ? '▸ Show menu' : '▾ Fold menu'}</button>
+          ${
+            !isReadOnly && !collapsed
+              ? `<button class="btn btn-ghost btn-xs" data-action="menu-select-all">Show All</button>
+                 <button class="btn btn-ghost btn-xs" data-action="menu-select-configured">Configured Only</button>`
+              : ''
+          }
+        </div>
       </div>
-      <div class="menu-picker-bar">${chipsHtml}</div>
+      ${collapsed ? '' : `<div class="menu-picker-bar">${chipsHtml}</div>`}
     </section>
   `;
 }
@@ -401,9 +414,41 @@ function renderControlsCard(state, ing, schedule, isReadOnly) {
     ? `${tp.trayCount} full ${tp.trayCount === 1 ? 'tray' : 'trays'} (${tp.layoutLabel}) · +${tp.bufferBreads} buffer → ${tp.totalBakedBreads} baked`
     : `${tp.trayCount} ${tp.allTraysFull ? 'full ' : ''}${tp.trayCount === 1 ? 'tray' : 'trays'} (${tp.layoutLabel}) · ${schedule.ovenRounds} oven ${schedule.ovenRounds === 1 ? 'round' : 'rounds'}`;
 
+  const collapsed = Boolean(state.ui?.controlsCollapsed);
+  const defaultPickupClock = formatClock(parseLocalDateTime(targetFinish).getTime());
+  const fermentSummary = isOvernight
+    ? `Overnight · ${fermentation.yeastPercent}% yeast · ${fermentation.overnightChillHours}h chill`
+    : `${fermentation.mode === 'custom' ? 'Custom' : 'Same-Day'} · ${fermentation.yeastPercent}% yeast · ${fermentation.ambientTempF}°F · ${fermentation.ambientHumidityPct ?? 60}% RH`;
+
   return `
     <section class="card no-print">
-      <div class="controls-grid">
+      <div class="card-header" style="${collapsed ? 'margin-bottom:0;' : 'margin-bottom:14px;'}">
+        <div>
+          <h2 class="card-title" style="font-size:16.5px;">Bake Settings</h2>
+          ${
+            collapsed
+              ? `<div class="batch-summary-pills" style="margin-top:6px;">
+                   <span class="pill pill-accent">Default: ${escapeHtml(defaultPickupClock)} PST</span>
+                   <span class="pill">${escapeHtml(fermentSummary)}</span>
+                   <span class="pill">${escapeHtml(traySummaryText)}</span>
+                 </div>`
+              : ''
+          }
+        </div>
+        <div class="preset-row">
+          <button
+            type="button"
+            class="btn btn-secondary btn-xs"
+            data-action="toggle-section-collapse"
+            data-section="controlsCollapsed"
+            aria-expanded="${!collapsed}"
+          >${collapsed ? '▸ Show settings' : '▾ Fold settings'}</button>
+        </div>
+      </div>
+      ${
+        collapsed
+          ? ''
+          : `<div class="controls-grid">
         <div class="control-group">
           <span class="control-label">Default Pickup Time (PST)</span>
           <div style="display:flex; gap:6px; flex-wrap:wrap; align-items:center;">
@@ -501,7 +546,8 @@ function renderControlsCard(state, ing, schedule, isReadOnly) {
           </label>
           <span class="field-help">${escapeHtml(traySummaryText)}</span>
         </div>
-      </div>
+      </div>`
+      }
     </section>
   `;
 }
@@ -1213,9 +1259,12 @@ function renderScheduleCard(state, ing, schedule, isReadOnly = false) {
     })
     .join('');
 
+  const collapsed = Boolean(state.ui?.scheduleCollapsed);
+  const doneCount = schedule.steps.filter((s) => state.ui.checkedSteps[s.id]).length;
+
   return `
     <section class="card">
-      <div class="card-header">
+      <div class="card-header" style="${collapsed ? 'margin-bottom:0;' : ''}">
         <div>
           <h2 class="card-title">Baking Schedule</h2>
           <p class="card-subtitle">${
@@ -1223,11 +1272,32 @@ function renderScheduleCard(state, ing, schedule, isReadOnly = false) {
               ? `Multi-pickup schedule (${schedule.pickupCount} pickup times · ${formatClock(schedule.earliestFinishMs)} to ${finishClock} ${escapeHtml(tzLabel)}) with parallel tracks`
               : `Backward-scheduled from ${escapeHtml(finishDate)} at ${finishClock} ${escapeHtml(tzLabel)} with parallel tracks`
           }</p>
+          ${
+            collapsed
+              ? `<div class="batch-summary-pills" style="margin-top:6px;">
+                   <span class="pill pill-accent">Start: ${formatClock(schedule.scheduleStartMs)}</span>
+                   <span class="pill">First bake: ${escapeHtml(bakeStartLabel)}</span>
+                   <span class="pill">${doneCount}/${schedule.steps.length} done</span>
+                 </div>`
+              : ''
+          }
         </div>
-        ${!isReadOnly ? `<button class="btn btn-ghost btn-xs no-print" data-action="clear-step-checks">Reset checks</button>` : ''}
+        <div class="preset-row no-print">
+          <button
+            type="button"
+            class="btn btn-secondary btn-xs"
+            data-action="toggle-section-collapse"
+            data-section="scheduleCollapsed"
+            aria-expanded="${!collapsed}"
+          >${collapsed ? `▸ Show schedule (${schedule.steps.length})` : '▾ Fold schedule'}</button>
+          ${!isReadOnly && !collapsed ? `<button class="btn btn-ghost btn-xs" data-action="clear-step-checks">Reset checks</button>` : ''}
+        </div>
       </div>
 
-      <div class="kpi-grid">
+      ${
+        collapsed
+          ? ''
+          : `<div class="kpi-grid">
         <div class="kpi-card kpi-highlight">
           <div class="kpi-label">Start Mixing</div>
           <div class="kpi-value">${formatClock(schedule.scheduleStartMs)}</div>
@@ -1266,7 +1336,8 @@ function renderScheduleCard(state, ing, schedule, isReadOnly = false) {
 
       ${ganttHtml}
 
-      <div class="step-list">${stepsHtml}</div>
+      <div class="step-list">${stepsHtml}</div>`
+      }
     </section>
   `;
 }
@@ -1532,27 +1603,56 @@ function renderIngredientsCard(state, ing, uiLocal, isReadOnly = false) {
          </div>`
       : '';
 
+  const collapsed = Boolean(state.ui?.ingredientsCollapsed);
+
   return `
     <section class="card ing-section">
       <div class="card-header" style="margin-bottom:0;">
         <div>
           <h2 class="card-title">Ingredients &amp; Weighing</h2>
           <p class="card-subtitle">${formatWeight(ing.doughPerBreadGrams, r)} g dough + ${ing.saltedButter.perBread} g butter core per bread</p>
+          ${
+            collapsed
+              ? `<div class="batch-summary-pills" style="margin-top:6px;">
+                   <span class="pill pill-accent">Dough: ${formatWeight(ing.totalDoughGrams, r)} g</span>
+                   <span class="pill">Butter: ${formatWeight(ing.saltedButter.totalGrams, r)} g</span>
+                   ${
+                     ing.totalCreamBaseGrams > 0
+                       ? `<span class="pill pill-purple">Cream Base: ${formatWeight(ing.totalCreamBaseGrams, r)} g</span>`
+                       : ''
+                   }
+                 </div>`
+              : ''
+          }
         </div>
         <div class="inline-fields no-print" style="margin-top:0;">
-          <div class="segmented" title="Weight rounding">
-            <button class="seg-btn ${r === '1' ? 'is-active' : ''}" data-action="set-rounding" data-rounding="1">1g</button>
-            <button class="seg-btn ${r === '0.1' ? 'is-active' : ''}" data-action="set-rounding" data-rounding="0.1">0.1g</button>
-            <button class="seg-btn ${r === 'exact' ? 'is-active' : ''}" data-action="set-rounding" data-rounding="exact">Exact</button>
-          </div>
-          <label class="checkbox-pill">
-            <input type="checkbox" data-action="toggle-bakers-pct" ${showBP ? 'checked' : ''} />
-            Baker's %
-          </label>
+          <button
+            type="button"
+            class="btn btn-secondary btn-xs"
+            data-action="toggle-section-collapse"
+            data-section="ingredientsCollapsed"
+            aria-expanded="${!collapsed}"
+          >${collapsed ? '▸ Show ingredients' : '▾ Fold ingredients'}</button>
+          ${
+            collapsed
+              ? ''
+              : `<div class="segmented" title="Weight rounding">
+                   <button class="seg-btn ${r === '1' ? 'is-active' : ''}" data-action="set-rounding" data-rounding="1">1g</button>
+                   <button class="seg-btn ${r === '0.1' ? 'is-active' : ''}" data-action="set-rounding" data-rounding="0.1">0.1g</button>
+                   <button class="seg-btn ${r === 'exact' ? 'is-active' : ''}" data-action="set-rounding" data-rounding="exact">Exact</button>
+                 </div>
+                 <label class="checkbox-pill">
+                   <input type="checkbox" data-action="toggle-bakers-pct" ${showBP ? 'checked' : ''} />
+                   Baker's %
+                 </label>`
+          }
         </div>
       </div>
 
-      ${mixerBannerHtml}
+      ${
+        collapsed
+          ? ''
+          : `${mixerBannerHtml}
 
       <div class="table-wrap">
         <table class="ing-table">
@@ -1591,7 +1691,8 @@ function renderIngredientsCard(state, ing, uiLocal, isReadOnly = false) {
       </div>
 
       ${creamSectionHtml}
-      ${otherFillingsHtml}
+      ${otherFillingsHtml}`
+      }
     </section>
   `;
 }

@@ -413,12 +413,19 @@ export function createStore() {
       const payload = await res.json();
       if (payload?.exists && payload.state && payload.updatedAt !== storageStatus.updatedAt) {
         const currentTab = state.ui?.activeTab || 'planner';
-        const collapsed = state.ui?.boxesCollapsed;
-        const notesCollapsed = state.ui?.notesCollapsed;
+        const collapseFlags = [
+          'boxesCollapsed',
+          'notesCollapsed',
+          'controlsCollapsed',
+          'menuCollapsed',
+          'scheduleCollapsed',
+          'ingredientsCollapsed',
+        ].map((k) => [k, state.ui?.[k]]);
         state = migrateState(payload.state);
         state.ui.activeTab = currentTab;
-        if (typeof collapsed === 'boolean') state.ui.boxesCollapsed = collapsed;
-        if (typeof notesCollapsed === 'boolean') state.ui.notesCollapsed = notesCollapsed;
+        for (const [k, v] of collapseFlags) {
+          if (typeof v === 'boolean') state.ui[k] = v;
+        }
         persistLocal();
         setStatus({ updatedAt: payload.updatedAt, error: null });
         notify();
