@@ -16,7 +16,8 @@
   <pre id="log"></pre>
 
   <script type="module">
-    import { createBox, createDefaultState, packCountsIntoBoxes } from '../src/data/defaults.js';
+    import { createBox, createDayRecord, createDefaultState, createRecipeSnapshot, packCountsIntoBoxes } from '../src/data/defaults.js';
+    import { buildBakeSheetText } from '../src/ui/exportText.js';
     import {
       buildEditableTrayPlanFromIngredients,
       calculateIngredients,
@@ -552,6 +553,39 @@
       const noWinCool = noWinSched.steps.find((s) => s.id.startsWith('cooling_') && s.pickupBadge && s.pickupBadge.includes('7:00'));
       assert('Setting pickupWindowMinutes=0 disables busy block & restores full 60m cooling',
         !noWinSched.steps.some((s) => s.isPickupWindow) && noWinBake.startMs < fiveTwentyMs && noWinCool.duration === 60
+      );
+    }
+
+    // Test 12: Per-day notes and ongoing notes schema, day record persistence, and bake sheet export
+    {
+      const state = createDefaultState();
+      assert('Default state initializes empty dayNotes and ongoingNotes',
+        state.dayNotes === '' && state.ongoingNotes === '' && state.ui.notesCollapsed === false
+      );
+      state.dayNotes = 'Proof ran 10m fast at 75F; active cooled Tray 4.';
+      state.ongoingNotes = 'Oven runs ~10F hot on top rack; rotate trays halfway.';
+
+      const dayRec = createDayRecord({
+        date: state.bakeDate,
+        targetFinish: state.targetFinish,
+        fermentation: state.fermentation,
+        enabledFlavorIds: state.enabledFlavorIds,
+        boxes: state.boxes,
+        dayNotes: state.dayNotes,
+        recipeSnapshot: createRecipeSnapshot(state),
+      });
+      assert('DayRecord stores dayNotes separately without duplicating ongoingNotes',
+        dayRec.dayNotes === state.dayNotes && !('ongoingNotes' in dayRec)
+      );
+
+      const ing = calculateIngredients(state);
+      const sched = calculateSchedule(state, ing);
+      const sheet = buildBakeSheetText(state, ing, sched);
+      assert('Copied bake sheet includes both Day Notes and Ongoing Notes sections',
+        sheet.includes('=== DAY NOTES') &&
+        sheet.includes('Proof ran 10m fast') &&
+        sheet.includes('=== ONGOING NOTES ===') &&
+        sheet.includes('Oven runs ~10F hot')
       );
     }
 

@@ -139,6 +139,8 @@ function migrateState(parsed) {
     enabledFlavorIds,
     boxes: mergedBoxes,
     customTrayPlan: mergedCustomTrayPlan,
+    dayNotes: typeof parsed.dayNotes === 'string' ? parsed.dayNotes : '',
+    ongoingNotes: typeof parsed.ongoingNotes === 'string' ? parsed.ongoingNotes : '',
     doughRecipe: {
       ...fallback.doughRecipe,
       ...(parsed.doughRecipe || {}),
@@ -266,6 +268,7 @@ export function createStore() {
       enabledFlavorIds: state.enabledFlavorIds,
       boxes: state.boxes,
       customTrayPlan: state.customTrayPlan,
+      dayNotes: state.dayNotes,
       checkedIngredients: state.ui.checkedIngredients,
       checkedSteps: state.ui.checkedSteps,
       locked,
@@ -411,9 +414,11 @@ export function createStore() {
       if (payload?.exists && payload.state && payload.updatedAt !== storageStatus.updatedAt) {
         const currentTab = state.ui?.activeTab || 'planner';
         const collapsed = state.ui?.boxesCollapsed;
+        const notesCollapsed = state.ui?.notesCollapsed;
         state = migrateState(payload.state);
         state.ui.activeTab = currentTab;
         if (typeof collapsed === 'boolean') state.ui.boxesCollapsed = collapsed;
+        if (typeof notesCollapsed === 'boolean') state.ui.notesCollapsed = notesCollapsed;
         persistLocal();
         setStatus({ updatedAt: payload.updatedAt, error: null });
         notify();
@@ -469,6 +474,8 @@ export function createStore() {
           Array.isArray(viewingDay.customTrayPlan) && viewingDay.customTrayPlan.length > 0
             ? viewingDay.customTrayPlan
             : null,
+        dayNotes: typeof viewingDay.dayNotes === 'string' ? viewingDay.dayNotes : '',
+        ongoingNotes: typeof state.ongoingNotes === 'string' ? state.ongoingNotes : '',
         doughRecipe: snap.doughRecipe || state.doughRecipe,
         flavors: Array.isArray(snap.flavors) && snap.flavors.length > 0 ? snap.flavors : state.flavors,
         equipment: snap.equipment || state.equipment,
@@ -498,6 +505,13 @@ export function createStore() {
       state = next;
       persistLocal();
       notify();
+      scheduleDiskSave(affectsDay);
+    },
+    updateSilent(mutator, { affectsDay = true } = {}) {
+      const next = structuredClone(state);
+      mutator(next);
+      state = next;
+      persistLocal();
       scheduleDiskSave(affectsDay);
     },
     async saveDaySnapshot({ lock = false } = {}) {
@@ -562,6 +576,7 @@ export function createStore() {
       next.dayLabel = label;
       next.dayLocked = false;
       next.targetFinish = defaultFinish;
+      next.dayNotes = '';
       next.ui.checkedIngredients = {};
       next.ui.checkedSteps = {};
 
@@ -631,6 +646,7 @@ export function createStore() {
         Array.isArray(target.customTrayPlan) && target.customTrayPlan.length > 0
           ? structuredClone(target.customTrayPlan)
           : null;
+      next.dayNotes = typeof target.dayNotes === 'string' ? target.dayNotes : '';
       next.ui.checkedIngredients = target.checkedIngredients || {};
       next.ui.checkedSteps = target.checkedSteps || {};
 

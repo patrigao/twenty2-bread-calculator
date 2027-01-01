@@ -125,7 +125,21 @@ export function buildBakeSheetText(state, ing, schedule) {
             .join(', ');
       lines.push(`• ${ofb.name} (×${ofb.count}): ${itemStr}`);
     }
+    lines.push('');
   }
 
-  return lines.join('\n');
+  const dayNoteText = (state.dayNotes || '').trim();
+  if (dayNoteText) {
+    lines.push(`=== DAY NOTES (${state.bakeDate || ''}) ===`);
+    lines.push(dayNoteText);
+    lines.push('');
+  }
+
+  const ongoingNoteText = (state.ongoingNotes || '').trim();
+  if (ongoingNoteText) {
+    lines.push(`=== ONGOING NOTES ===`);
+    lines.push(ongoingNoteText);
+  }
+
+  return lines.join('\n').trimEnd();
 }

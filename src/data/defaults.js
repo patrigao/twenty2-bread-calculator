@@ -3,7 +3,7 @@
 
 import { getDefaultPacificFinishDateTimeLocal } from '../engine/time.js';
 
-export const SCHEMA_VERSION = 11;
+export const SCHEMA_VERSION = 12;
 
 export const DEFAULT_DOUGH_RECIPE = {
   name: '70g Salt Bread Dough',
@@ -448,6 +448,7 @@ export function createDayRecord({
   enabledFlavorIds,
   boxes,
   customTrayPlan = null,
+  dayNotes = '',
   checkedIngredients = {},
   checkedSteps = {},
   locked = false,
@@ -474,6 +475,7 @@ export function createDayRecord({
       Array.isArray(customTrayPlan) && customTrayPlan.length > 0
         ? structuredClone(customTrayPlan)
         : null,
+    dayNotes: typeof dayNotes === 'string' ? dayNotes : '',
     checkedIngredients: { ...checkedIngredients },
     checkedSteps: { ...checkedSteps },
     summaryTotalBreads,
@@ -494,6 +496,8 @@ export function createDefaultState() {
     enabledFlavorIds: [...defaultEnabledFlavors],
     boxes: createDefaultBoxes(defaultFinish),
     customTrayPlan: null,
+    dayNotes: '',
+    ongoingNotes: '',
     doughRecipe: structuredClone(DEFAULT_DOUGH_RECIPE),
     flavors: structuredClone(DEFAULT_FLAVORS),
     equipment: { ...DEFAULT_EQUIPMENT },
@@ -503,6 +507,7 @@ export function createDefaultState() {
       rounding: '0.1', // 'exact' | '0.1' | '1'
       showBakersPercent: false,
       boxesCollapsed: false,
+      notesCollapsed: false,
       showRecipeRef: false,
       checkedIngredients: {},
       checkedSteps: {},

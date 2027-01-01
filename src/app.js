@@ -168,9 +168,24 @@ function setHourOnDateTimeLocal(dateTimeStr, hour24) {
   return `${dPart}T${pad(hour24)}:00`;
 }
 
-// Live auto-colon formatting ("0730" -> "07:30") while typing in smart time inputs
+// Live auto-colon formatting ("0730" -> "07:30") & silent debounced auto-save for Bake Notes
+let notesSaveTimer = null;
 root.addEventListener('input', (e) => {
   const el = e.target;
+  if (el?.dataset?.notesField) {
+    const field = el.dataset.notesField;
+    const val = el.value;
+    clearTimeout(notesSaveTimer);
+    notesSaveTimer = setTimeout(() => {
+      store.updateSilent(
+        (s) => {
+          s[field] = val;
+        },
+        { affectsDay: field === 'dayNotes' }
+      );
+    }, 300);
+    return;
+  }
   if (!el?.dataset?.smartTime) return;
   // Don't fight Backspace when the user is deleting characters
   if (e.inputType && e.inputType.startsWith('delete')) return;
@@ -376,6 +391,16 @@ root.addEventListener('click', (e) => {
     store.update(
       (s) => {
         s.ui.boxesCollapsed = !s.ui.boxesCollapsed;
+      },
+      { affectsDay: false }
+    );
+    return;
+  }
+
+  if (action === 'toggle-notes-collapse') {
+    store.update(
+      (s) => {
+        s.ui.notesCollapsed = !s.ui.notesCollapsed;
       },
       { affectsDay: false }
     );
@@ -776,6 +801,19 @@ root.addEventListener('change', (e) => {
     store.update((s) => {
       s.dayLabel = el.value.trim();
     });
+    return;
+  }
+
+  if (action === 'edit-day-notes' || action === 'edit-ongoing-notes') {
+    clearTimeout(notesSaveTimer);
+    const field = el.dataset.notesField;
+    const val = el.value;
+    store.update(
+      (s) => {
+        s[field] = val;
+      },
+      { affectsDay: field === 'dayNotes' }
+    );
     return;
   }
 

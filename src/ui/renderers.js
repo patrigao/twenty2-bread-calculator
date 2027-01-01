@@ -70,6 +70,7 @@ export function renderPlannerView(state, ing, schedule, uiLocal, context = {}) {
              ${renderIngredientsCard(state, ing, uiLocal, isReadOnly)}
            </div>`
     }
+    ${renderNotesCard(state, masterState, isReadOnly)}
   `;
 }
 
@@ -1595,6 +1596,76 @@ function renderIngredientsCard(state, ing, uiLocal, isReadOnly = false) {
   `;
 }
 
+function renderNotesCard(state, masterState, isReadOnly = false) {
+  const collapsed = Boolean(masterState.ui?.notesCollapsed);
+  const dayNotes = typeof state.dayNotes === 'string' ? state.dayNotes : '';
+  const ongoingNotes = typeof masterState.ongoingNotes === 'string' ? masterState.ongoingNotes : '';
+  const hasDayNote = dayNotes.trim().length > 0;
+  const hasOngoingNote = ongoingNotes.trim().length > 0;
+  const dayDate = state.bakeDate || '';
+
+  return `
+    <section class="card notes-card">
+      <div class="card-header" style="${collapsed ? 'margin-bottom:0;' : ''}">
+        <div>
+          <h2 class="card-title">Bake Notes</h2>
+          <div class="batch-summary-pills" style="margin-top:6px;">
+            <span class="pill ${hasDayNote ? 'pill-accent' : ''}">${escapeHtml(dayDate)} note: ${hasDayNote ? 'Saved' : 'Empty'}</span>
+            <span class="pill ${hasOngoingNote ? 'pill-purple' : ''}">Ongoing notes: ${hasOngoingNote ? 'Saved' : 'Empty'}</span>
+          </div>
+        </div>
+        <div class="preset-row no-print">
+          <button
+            type="button"
+            class="btn btn-secondary btn-xs"
+            data-action="toggle-notes-collapse"
+            aria-expanded="${!collapsed}"
+          >${collapsed ? '▸ Show notes' : '▾ Fold notes'}</button>
+        </div>
+      </div>
+
+      ${
+        collapsed
+          ? ''
+          : `<div class="notes-grid">
+               <div class="notes-pane">
+                 <div class="notes-pane-head">
+                   <label for="day-notes-input" class="notes-pane-title">Day Notes</label>
+                   <span class="pill ${isReadOnly ? 'pill-purple' : 'pill-accent'}">${isReadOnly ? `${escapeHtml(dayDate)} · Read-only` : `${escapeHtml(dayDate)} · Saved per day`}</span>
+                 </div>
+                 <p class="field-help" style="margin:0;">Saved separately with this bake day's snapshot (proof timing, oven behavior, drop notes).</p>
+                 <textarea
+                   id="day-notes-input"
+                   class="notes-textarea"
+                   rows="5"
+                   data-action="edit-day-notes"
+                   data-notes-field="dayNotes"
+                   placeholder="${isReadOnly ? 'No notes recorded for this historical bake day.' : 'Jot notes for this bake day (e.g. proof finished early, humidity spikes, customer pickup notes)…'}"
+                   ${isReadOnly ? 'readonly' : ''}
+                 >${escapeHtml(dayNotes)}</textarea>
+               </div>
+
+               <div class="notes-pane">
+                 <div class="notes-pane-head">
+                   <label for="ongoing-notes-input" class="notes-pane-title">Ongoing Notes</label>
+                   <span class="pill pill-purple">Persists across all days</span>
+                 </div>
+                 <p class="field-help" style="margin:0;">Stays with your planner across every bake day (recipe tweaks to try, oven quirks, reminders).</p>
+                 <textarea
+                   id="ongoing-notes-input"
+                   class="notes-textarea"
+                   rows="5"
+                   data-action="edit-ongoing-notes"
+                   data-notes-field="ongoingNotes"
+                   placeholder="Jot ongoing bakery notes (e.g. oven runs 10°F hot, test lower sugar next drop, supplier reminders)…"
+                 >${escapeHtml(ongoingNotes)}</textarea>
+               </div>
+             </div>`
+      }
+    </section>
+  `;
+}
+
 // ======================= CONFIGURATION VIEW =======================
 
 export function renderConfigView(state, highlightFlavorId) {
@@ -1677,8 +1748,8 @@ function renderPreferencesSummaryCard(state) {
       detail: `Mixing ${stepMap.get('mixing')?.baseMinutes ?? 15}m/mixer batch · Bulk rise ${stepMap.get('bulk_rise')?.baseMinutes ?? 60}m fixed · Shaping ${shapeStep?.baseMinutes ?? 60}m/${shapeStep?.referenceBatch ?? 48} breads · Filling ${fillStep?.baseMinutes ?? 30}m/${fillStep?.referenceBatch ?? 48} filled · Packing ${packStep?.baseMinutes ?? 15}m/${packStep?.referenceBatch ?? 48} breads · Packing finishes ${equipment.pickupBufferMinutes ?? 15}m before pickup · Busy ${equipment.pickupWindowMinutes ?? 20}m during default pickup (later bakes wait until after, trimming buffer/cooling if needed).`,
     },
     {
-      title: 'Orders, Timezone & Daily History',
-      detail: `Boxes of 4 or 6 breads (manual or Hotplate CSV upload), all times in PST (America/Los_Angeles) defaulting to 5:00 PM today. Each bake day saves separately to disk (data/days/YYYY-MM-DD.json) with a frozen recipe & timing snapshot for historical reference.`,
+      title: 'Orders, Timezone, Notes & Daily History',
+      detail: `Boxes of 4 or 6 breads (manual or Hotplate PDF/CSV upload), all times in PST (America/Los_Angeles) defaulting to 5:00 PM today. Each bake day saves separately to disk (data/days/YYYY-MM-DD.json) with its own Day Notes and frozen recipe snapshot, alongside persistent Ongoing Notes across all days.`,
     },
   ];
 
