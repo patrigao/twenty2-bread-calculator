@@ -825,6 +825,22 @@ root.addEventListener('change', (e) => {
     return;
   }
 
+  if (action === 'change-bake-date') {
+    const nextDate = el.value;
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(nextDate)) {
+      render();
+      return;
+    }
+    store
+      .changeActiveDayDate(nextDate)
+      .then(() => showToast(`Updated bake day date to ${nextDate}`))
+      .catch((err) => {
+        showToast(err.message || 'Could not change bake day date');
+        render();
+      });
+    return;
+  }
+
   if (action === 'set-day-label') {
     store.update((s) => {
       s.dayLabel = el.value.trim();

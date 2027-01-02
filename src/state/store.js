@@ -667,6 +667,56 @@ export function createStore() {
       }
       notify();
     },
+    async changeActiveDayDate(newDate) {
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(newDate || '')) {
+        throw new Error('Please choose a valid YYYY-MM-DD date.');
+      }
+      const oldDate = state.bakeDate;
+      if (newDate === oldDate) return;
+      if (daysList.some((d) => d.date === newDate)) {
+        throw new Error(`A bake day for ${newDate} already exists — pick it from the dropdown or delete it first.`);
+      }
+
+      const replaceDatePrefix = (dtStr) => {
+        if (typeof dtStr !== 'string' || !dtStr.includes('T')) return `${newDate}T17:00`;
+        const [dPart, tPart = '17:00'] = dtStr.split('T');
+        return dPart === oldDate ? `${newDate}T${tPart}` : dtStr;
+      };
+
+      const next = structuredClone(state);
+      next.bakeDate = newDate;
+      const [, tfTime = '17:00'] = String(next.targetFinish || `${oldDate}T17:00`).split('T');
+      next.targetFinish = `${newDate}T${tfTime}`;
+      next.boxes = (next.boxes || []).map((b) => ({
+        ...b,
+        pickupTime: replaceDatePrefix(b.pickupTime || next.targetFinish),
+      }));
+      if (Array.isArray(next.customTrayPlan) && next.customTrayPlan.length > 0) {
+        next.customTrayPlan = next.customTrayPlan.map((t) => ({
+          ...t,
+          pickupTime: replaceDatePrefix(t.pickupTime || next.targetFinish),
+        }));
+      }
+
+      state = next;
+      persistLocal();
+
+      // Write new day record and clean up old date record
+      const newRec = buildActiveDayRecord(state.dayLocked);
+      await saveDayToDisk(newRec);
+
+      delete localDaysMap[oldDate];
+      saveLocalDaysMap(localDaysMap);
+      daysList = daysList.filter((d) => d.date !== oldDate);
+
+      if (storageStatus.mode === 'disk') {
+        await fetch(`./api/days/${encodeURIComponent(oldDate)}`, { method: 'DELETE' });
+        await flushDiskSave();
+        await refreshDaysListFromDisk();
+      }
+      notify();
+      return newRec;
+    },
     async deleteSavedDay(dateKey) {
       if (dateKey === state.bakeDate && !viewingDay) {
         throw new Error('Switch to another day before deleting the active day.');

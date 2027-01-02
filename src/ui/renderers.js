@@ -111,7 +111,10 @@ function renderBakeDayBar(effectiveState, masterState, daysList, viewingDay, uiL
   const newDayFormHtml = uiLocal.showNewDayForm
     ? `<div class="new-day-form">
          <span class="control-label">New Bake Day:</span>
-         <input type="date" id="new-day-date" class="input input-sm" value="${escapeHtml(uiLocal.newDayDate || defaultNewDate)}" />
+         <label class="mini-field" title="Choose the date for the new bake day">
+           Date
+           <input type="date" id="new-day-date" class="input input-sm" style="border:none; padding:2px 4px; background:transparent;" value="${escapeHtml(uiLocal.newDayDate || defaultNewDate)}" />
+         </label>
          <input type="text" id="new-day-label" class="input input-sm" style="min-width:190px;" placeholder="Label (e.g. Saturday Drop)" value="${escapeHtml(uiLocal.newDayLabel || '')}" />
          <button class="btn btn-primary btn-xs" data-action="confirm-new-day">${uiLocal.cloneSourceDate ? 'Clone to Day' : 'Start New Day'}</button>
          <button class="btn btn-ghost btn-xs" data-action="cancel-new-day">Cancel</button>
@@ -128,7 +131,18 @@ function renderBakeDayBar(effectiveState, masterState, daysList, viewingDay, uiL
           </select>
           ${
             !viewingDay
-              ? `<input
+              ? `<label class="mini-field" title="Change this active bake day's date">
+                   Date
+                   <input
+                     type="date"
+                     class="input input-sm"
+                     style="border:none; padding:2px 4px; background:transparent;"
+                     data-action="change-bake-date"
+                     value="${escapeHtml(masterState.bakeDate)}"
+                     aria-label="Change active bake day date"
+                   />
+                 </label>
+                 <input
                    type="text"
                    class="input input-sm"
                    style="width:180px;"
