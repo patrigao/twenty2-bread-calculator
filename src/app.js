@@ -160,6 +160,14 @@ function ensureCustomTrayPlan(s) {
   return s.customTrayPlan;
 }
 
+function getSuggestedNewDayDate() {
+  const todayKey = getPacificDateKey(0);
+  const cur = store.getState();
+  const exists =
+    cur.bakeDate === todayKey || store.getDaysList().some((d) => d.date === todayKey);
+  return exists ? getPacificDateKey(1) : todayKey;
+}
+
 // Helper: replace the time portion (HH:mm) on an existing datetime-local string
 function setHourOnDateTimeLocal(dateTimeStr, hour24) {
   const [datePart] = (dateTimeStr || '').split('T');
@@ -236,7 +244,7 @@ root.addEventListener('click', (e) => {
   if (action === 'open-new-day-form') {
     uiLocal.showNewDayForm = true;
     uiLocal.cloneSourceDate = null;
-    uiLocal.newDayDate = getPacificDateKey(1);
+    uiLocal.newDayDate = getSuggestedNewDayDate();
     uiLocal.newDayLabel = '';
     render();
     return;
@@ -245,7 +253,7 @@ root.addEventListener('click', (e) => {
   if (action === 'clone-historical-day') {
     uiLocal.showNewDayForm = true;
     uiLocal.cloneSourceDate = el.dataset.date;
-    uiLocal.newDayDate = getPacificDateKey(1);
+    uiLocal.newDayDate = getSuggestedNewDayDate();
     const vDay = store.getViewingDay();
     uiLocal.newDayLabel = vDay?.label ? `${vDay.label} (copy)` : '';
     render();

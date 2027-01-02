@@ -103,7 +103,10 @@ function renderBakeDayBar(effectiveState, masterState, daysList, viewingDay, uiL
     })
     .join('');
 
-  const defaultNewDate = getPacificDateKey(1);
+  const todayKey = getPacificDateKey(0);
+  const todayExists =
+    masterState.bakeDate === todayKey || mergedDays.some((d) => d.date === todayKey);
+  const defaultNewDate = todayExists ? getPacificDateKey(1) : todayKey;
 
   const newDayFormHtml = uiLocal.showNewDayForm
     ? `<div class="new-day-form">

@@ -102,7 +102,7 @@ export function getPacificDateKey(offsetDays = 0, baseMs = Date.now()) {
   return `${dt.getUTCFullYear()}-${pad(dt.getUTCMonth() + 1)}-${pad(dt.getUTCDate())}`;
 }
 
-export function getDefaultPacificFinishDateTimeLocal(hour24 = 17, offsetDays = 1) {
+export function getDefaultPacificFinishDateTimeLocal(hour24 = 17, offsetDays = 0) {
   const pad = (n) => String(n).padStart(2, '0');
   return `${getPacificDateKey(offsetDays)}T${pad(hour24)}:00`;
 }
