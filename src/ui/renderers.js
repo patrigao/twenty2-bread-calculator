@@ -311,7 +311,7 @@ function renderHistoricalRecipeReference(viewingDay, masterState) {
         <div class="recipe-ref-box">
           <h4>Step Timings &amp; Equipment</h4>
           <div style="font-size:12px; color:var(--ink-secondary); margin-bottom:6px;">
-            Trays: <strong>${(snap.equipment?.traySizes || [9, 12]).join(', ')}</strong> · Bake: <strong>${snap.equipment?.bakeTempF || 400}°F</strong> · Baseline: <strong>${snap.equipment?.referenceTempF || 73}°F / ${snap.equipment?.referenceHumidityPct ?? 60}% RH</strong>
+            Trays: <strong>${(snap.equipment?.traySizes || [9, 12]).join(', ')}</strong> · Bake: <strong>${snap.equipment?.bakeTempF || 400}°F</strong> · Baseline: <strong>${snap.equipment?.referenceTempF || 73}°F / ${snap.equipment?.referenceHumidityPct ?? 73}% RH</strong>
           </div>
           ${stepListHtml}
         </div>
@@ -436,7 +436,7 @@ function renderControlsCard(state, ing, schedule, isReadOnly) {
   const defaultPickupClock = formatClock(parseLocalDateTime(targetFinish).getTime());
   const fermentSummary = isOvernight
     ? `Overnight · ${fermentation.yeastPercent}% yeast · ${fermentation.overnightChillHours}h chill`
-    : `${fermentation.mode === 'custom' ? 'Custom' : 'Same-Day'} · ${fermentation.yeastPercent}% yeast · ${fermentation.ambientTempF}°F · ${fermentation.ambientHumidityPct ?? 60}% RH`;
+    : `${fermentation.mode === 'custom' ? 'Custom' : 'Same-Day'} · ${fermentation.yeastPercent}% yeast · ${fermentation.ambientTempF}°F · ${fermentation.ambientHumidityPct ?? 73}% RH`;
 
   const bulkDef = state.steps.find((s) => s.id === 'bulk_rise');
   const proofDef = state.steps.find((s) => s.id === 'final_proof');
@@ -448,16 +448,16 @@ function renderControlsCard(state, ing, schedule, isReadOnly) {
       const fProof = computeFermentationFactors({
         ambientTempF: fermentation.ambientTempF,
         refTempF: equipment.referenceTempF || 73,
-        ambientHumidityPct: fermentation.ambientHumidityPct ?? 60,
-        refHumidityPct: equipment.referenceHumidityPct ?? 60,
+        ambientHumidityPct: fermentation.ambientHumidityPct ?? 73,
+        refHumidityPct: equipment.referenceHumidityPct ?? 73,
         yeastPercent: fermentation.yeastPercent,
         isCovered: false,
       });
       const fBulk = computeFermentationFactors({
         ambientTempF: fermentation.ambientTempF,
         refTempF: equipment.referenceTempF || 73,
-        ambientHumidityPct: fermentation.ambientHumidityPct ?? 60,
-        refHumidityPct: equipment.referenceHumidityPct ?? 60,
+        ambientHumidityPct: fermentation.ambientHumidityPct ?? 73,
+        refHumidityPct: equipment.referenceHumidityPct ?? 73,
         yeastPercent: fermentation.yeastPercent,
         isCovered: true,
       });
@@ -552,9 +552,9 @@ function renderControlsCard(state, ing, schedule, isReadOnly) {
                      Room
                      <input type="number" min="55" max="95" step="1" data-action="set-ferment-field" data-field="ambientTempF" value="${fermentation.ambientTempF}" ${dis} />°F
                    </label>
-                   <label class="mini-field" title="Kitchen or proofer relative humidity (% RH)">
+                   <label class="mini-field" title="Kitchen or proofer relative humidity (% RH — Seattle default 73%)">
                      Humidity
-                     <input type="number" min="10" max="100" step="1" data-action="set-ferment-field" data-field="ambientHumidityPct" value="${fermentation.ambientHumidityPct ?? 60}" ${dis} />%
+                     <input type="number" min="10" max="100" step="1" data-action="set-ferment-field" data-field="ambientHumidityPct" value="${fermentation.ambientHumidityPct ?? 73}" ${dis} />%
                    </label>
                    <label class="checkbox-pill" title="Automatically adjust final proof & bulk rise duration from temperature (Q10=2.2), humidity (evaporative cooling + skinning), and yeast %">
                      <input type="checkbox" data-action="toggle-auto-proof" ${fermentation.autoAdjustProof ? 'checked' : ''} ${dis} />
@@ -1892,7 +1892,7 @@ function renderPreferencesSummaryCard(state) {
     },
     {
       title: 'Fermentation, Temp & Humidity Formula',
-      detail: `Baseline: ${proofStep?.baseMinutes ?? 150}m final proof & ${stepMap.get('bulk_rise')?.baseMinutes ?? 60}m bulk rise at ${equipment.referenceTempF}°F, ${equipment.referenceHumidityPct ?? 60}% RH, 100% yeast. Auto-scaling applies Q10 yeast kinetics (Q10 = 2.2 per 18°F), evaporative cooling (T_eff = T − ΔT·(1−RH)), low-RH skinning resistance (<78% RH), and yeast inverse power-law ((100/yeast%)^0.85). Overnight mode defaults to 25% yeast + ${fermentation.overnightChillHours}h fridge chill + ${fermentation.overnightWarmupMinutes}m morning warm-up.`,
+      detail: `Baseline: ${proofStep?.baseMinutes ?? 150}m final proof & ${stepMap.get('bulk_rise')?.baseMinutes ?? 60}m bulk rise at ${equipment.referenceTempF}°F, ${equipment.referenceHumidityPct ?? 73}% RH (Seattle avg), 100% yeast. Auto-scaling applies Q10 yeast kinetics (Q10 = 2.2 per 18°F), evaporative cooling (T_eff = T − ΔT·(1−RH)), low-RH skinning resistance (<78% RH), and yeast inverse power-law ((100/yeast%)^0.85). Overnight mode defaults to 25% yeast + ${fermentation.overnightChillHours}h fridge chill + ${fermentation.overnightWarmupMinutes}m morning warm-up.`,
     },
     {
       title: 'Batch-Scaled Step Durations & Pickup Windows',
@@ -2052,9 +2052,9 @@ function renderEquipmentConfigCard(state) {
           <label for="cfg-ref-temp">Baseline Proof Temp (°F) &amp; Humidity (% RH)</label>
           <div style="display:flex; gap:8px;">
             <input id="cfg-ref-temp" type="number" class="input" style="flex:1;" min="60" max="90" step="1" data-action="set-equip-field" data-field="referenceTempF" value="${equipment.referenceTempF}" title="Baseline proof temperature (°F)" />
-            <input id="cfg-ref-hum" type="number" class="input" style="flex:1;" min="10" max="100" step="1" data-action="set-equip-field" data-field="referenceHumidityPct" value="${equipment.referenceHumidityPct ?? 60}" title="Baseline proof humidity (% RH)" />
+            <input id="cfg-ref-hum" type="number" class="input" style="flex:1;" min="10" max="100" step="1" data-action="set-equip-field" data-field="referenceHumidityPct" value="${equipment.referenceHumidityPct ?? 73}" title="Baseline proof humidity (% RH)" />
           </div>
-          <span class="field-help">Reference temp &amp; humidity where Final Proof takes its base duration (default 73°F, 60% RH = 2.5 hrs).</span>
+          <span class="field-help">Reference temp &amp; humidity where Final Proof takes its base duration (default 73°F, 73% RH Seattle avg = 2.5 hrs).</span>
         </div>
         <div class="field-card">
           <label for="cfg-pickup-buf">Pre-Pickup Buffer &amp; Busy Pickup Window (min)</label>

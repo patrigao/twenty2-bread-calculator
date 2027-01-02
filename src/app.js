@@ -462,7 +462,7 @@ root.addEventListener('click', (e) => {
       if (mode === 'same_day') {
         s.fermentation.yeastPercent = 100;
         s.fermentation.ambientTempF = s.equipment.referenceTempF || 73;
-        s.fermentation.ambientHumidityPct = s.equipment.referenceHumidityPct ?? 60;
+        s.fermentation.ambientHumidityPct = s.equipment.referenceHumidityPct ?? 73;
       } else if (mode === 'overnight') {
         s.fermentation.yeastPercent = 25;
       }

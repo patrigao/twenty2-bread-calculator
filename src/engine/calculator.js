@@ -1365,8 +1365,8 @@ export function calculateIngredients(state) {
 export function computeFermentationFactors({
   ambientTempF = 73,
   refTempF = 73,
-  ambientHumidityPct = 60,
-  refHumidityPct = 60,
+  ambientHumidityPct = 73,
+  refHumidityPct = 73,
   yeastPercent = 100,
   isCovered = false,
 } = {}) {
@@ -1375,8 +1375,8 @@ export function computeFermentationFactors({
   const skinCoeff = isCovered ? 0.1 : 0.35;
   const rhCrit = 0.78;
 
-  const rh = Math.min(1, Math.max(0.1, (Number(ambientHumidityPct) || 60) / 100));
-  const refRh = Math.min(1, Math.max(0.1, (Number(refHumidityPct) || 60) / 100));
+  const rh = Math.min(1, Math.max(0.1, (Number(ambientHumidityPct) || 73) / 100));
+  const refRh = Math.min(1, Math.max(0.1, (Number(refHumidityPct) || 73) / 100));
 
   const effectiveTempF = (Number(ambientTempF) || 73) - maxEvapDropF * (1 - rh);
   const refEffectiveTempF = (Number(refTempF) || 73) - maxEvapDropF * (1 - refRh);
@@ -1420,7 +1420,7 @@ function computeStepDuration(step, context) {
 
   if ((step.id === 'final_proof' || step.id === 'bulk_rise') && fermentation.mode !== 'overnight') {
     const refTemp = Number(equipment.referenceTempF) || 73;
-    const refHum = Number(equipment.referenceHumidityPct) || 60;
+    const refHum = Number(equipment.referenceHumidityPct) || 73;
     const actualTemp = Number(fermentation.ambientTempF) || 73;
     const actualHum = Number.isFinite(Number(fermentation.ambientHumidityPct))
       ? Number(fermentation.ambientHumidityPct)
@@ -1601,7 +1601,7 @@ function buildPreBakeDoughSteps(state, context, bakeStartMs, isMultiPickup) {
         let stepNotes = step.notes;
         if (step.id === 'final_proof') {
           const humTip = getHumidityTip(
-            Number(fermentation.ambientHumidityPct ?? equipment.referenceHumidityPct ?? 60)
+            Number(fermentation.ambientHumidityPct ?? equipment.referenceHumidityPct ?? 73)
           );
           if (humTip) stepNotes = `${stepNotes} ${humTip}`;
           if (isMultiPickup) {
@@ -1768,7 +1768,7 @@ export function calculateSchedule(state, ingredientSummary) {
           }
           if (step.id === 'final_proof') {
             const humTip = getHumidityTip(
-              Number(fermentation.ambientHumidityPct ?? equipment.referenceHumidityPct ?? 60)
+              Number(fermentation.ambientHumidityPct ?? equipment.referenceHumidityPct ?? 73)
             );
             if (humTip) customNotes = `${step.notes} ${humTip}`;
           }

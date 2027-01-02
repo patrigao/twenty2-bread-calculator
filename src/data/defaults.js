@@ -3,7 +3,7 @@
 
 import { getDefaultPacificFinishDateTimeLocal } from '../engine/time.js';
 
-export const SCHEMA_VERSION = 12;
+export const SCHEMA_VERSION = 13;
 
 export const DEFAULT_DOUGH_RECIPE = {
   name: '70g Salt Bread Dough',
@@ -168,14 +168,14 @@ export const DEFAULT_EQUIPMENT = {
   traysPerOvenLoad: 1,            // how many trays bake simultaneously
   mixerMaxBreads: 0,              // 0 = no split (single mixer batch); >0 splits dough & scales mixing
   referenceTempF: 73,             // baseline ambient temperature for the 2.5h final proof
-  referenceHumidityPct: 60,       // baseline relative humidity (% RH) for the 2.5h final proof
+  referenceHumidityPct: 73,       // baseline relative humidity (% RH, Seattle annual average)
   bakeTempF: 400,                 // informational oven temp shown in schedule
 };
 
 export const DEFAULT_FERMENTATION = {
   mode: 'same_day',      // 'same_day' | 'overnight' | 'custom'
   ambientTempF: 73,      // actual kitchen temp (°F)
-  ambientHumidityPct: 60,// actual kitchen / proofer relative humidity (% RH)
+  ambientHumidityPct: 73,// actual kitchen / proofer relative humidity (% RH, Seattle default)
   yeastPercent: 100,     // 100% same-day, 25% overnight
   autoAdjustProof: true, // adjust final proof duration from temp, humidity & yeast %
   overnightChillHours: 10, // fridge cold proof duration when mode === 'overnight'

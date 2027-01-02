@@ -40,6 +40,15 @@ function migrateState(parsed) {
   if (!Number.isFinite(Number(mergedEquipment.pickupWindowMinutes))) {
     mergedEquipment.pickupWindowMinutes = 20;
   }
+  const mergedFermentation = { ...fallback.fermentation, ...(parsed.fermentation || {}) };
+  if (prevVersion < 13) {
+    if (Number(mergedEquipment.referenceHumidityPct) === 60) {
+      mergedEquipment.referenceHumidityPct = 73;
+    }
+    if (Number(mergedFermentation.ambientHumidityPct) === 60) {
+      mergedFermentation.ambientHumidityPct = 73;
+    }
+  }
   delete mergedEquipment.traySize;
 
   let targetFinish = parsed.targetFinish || fallback.targetFinish;
@@ -150,7 +159,7 @@ function migrateState(parsed) {
     },
     flavors: mergedFlavors,
     equipment: mergedEquipment,
-    fermentation: { ...fallback.fermentation, ...(parsed.fermentation || {}) },
+    fermentation: mergedFermentation,
     steps: mergedSteps,
     ui: { ...fallback.ui, ...(parsed.ui || {}) },
   };

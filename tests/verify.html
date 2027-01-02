@@ -233,10 +233,15 @@
       state.fermentation.ambientHumidityPct = 30;
       const drySched = calculateSchedule(state, ing);
       const dryProof = drySched.steps.find((s) => s.id === 'final_proof').duration;
-      assert('Humidity 85% RH shortens proof (132m) & 30% RH lengthens proof (178m)', humidProof < baseProof && dryProof > baseProof && humidProof <= 135 && dryProof >= 175, `humid=${humidProof}m, dry=${dryProof}m`);
+      assert('Seattle default humidity is 73% RH; 85% RH shortens proof & 30% RH lengthens proof',
+        createDefaultState().fermentation.ambientHumidityPct === 73 &&
+        createDefaultState().equipment.referenceHumidityPct === 73 &&
+        humidProof < baseProof && dryProof > baseProof,
+        `humid=${humidProof}m, dry=${dryProof}m`
+      );
 
       // Verify Q10 temperature + yeast scaling affects BOTH Final Proof and Bulk Rise
-      state.fermentation.ambientHumidityPct = 60;
+      state.fermentation.ambientHumidityPct = 73;
       state.fermentation.ambientTempF = 80;
       state.fermentation.yeastPercent = 100;
       const warmSched = calculateSchedule(state, ing);
@@ -251,7 +256,7 @@
       const lessYeastBulk = lessYeastSched.steps.find((s) => s.id === 'bulk_rise').duration;
       assert('75% yeast lengthens BOTH Final Proof (~192m) and Bulk Rise (~77m)', lessYeastProof > 180 && lessYeastBulk > 70, `proof=${lessYeastProof}m, bulk=${lessYeastBulk}m`);
 
-      const baselineFactors = computeFermentationFactors({ ambientTempF: 73, refTempF: 73, ambientHumidityPct: 60, refHumidityPct: 60, yeastPercent: 100 });
+      const baselineFactors = computeFermentationFactors({ ambientTempF: 73, refTempF: 73, ambientHumidityPct: 73, refHumidityPct: 73, yeastPercent: 100 });
       assert('Baseline fermentation factors equal 1.0 exactly', approx(baselineFactors.timeMultiplier, 1.0));
     }
 
