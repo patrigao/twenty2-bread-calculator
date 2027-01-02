@@ -1356,10 +1356,14 @@ export function calculateIngredients(state) {
 
 /**
  * Baking-science fermentation & proofing time model:
+ * - Reference baseline is calibrated for a sealed proofing box (~85% RH, negligible evaporative cooling / no skinning)
+ *   at refTempF (73°F) and 100% yeast.
  * - Temperature: Q10 yeast kinetics (Q10 = 2.2 per 10°C / 18°F)
- * - Relative Humidity (% RH):
- *     1. Evaporative cooling lowers effective dough surface temp: T_eff = T_ambient - ΔT_evap * (1 - RH)
- *     2. Surface skinning resistance below 78% RH: f_skin(RH) = RH < 0.78 ? 1 + k * (0.78 - RH) : 1
+ * - Sealed proofing box (default): traps dough moisture at >= 85% RH with minimal airflow (ΔT_evap = 1°F, no skinning),
+ *   shielding the dough from dry room air.
+ * - Open-air / uncovered proofing (sealedProofBox = false):
+ *     1. Evaporative cooling lowers effective dough surface temp: T_eff = T_ambient - 6°F * (1 - RH)
+ *     2. Surface skinning resistance below 78% RH: f_skin(RH) = RH < 0.78 ? 1 + 0.35 * (0.78 - RH) : 1
  * - Yeast %: inverse power law (100 / yeastPct)^0.85
  */
 export function computeFermentationFactors({
@@ -1369,21 +1373,32 @@ export function computeFermentationFactors({
   refHumidityPct = 73,
   yeastPercent = 100,
   isCovered = false,
+  sealedProofBox = true,
 } = {}) {
   const Q10 = 2.2;
-  const maxEvapDropF = isCovered ? 2.0 : 6.0;
-  const skinCoeff = isCovered ? 0.1 : 0.35;
   const rhCrit = 0.78;
+  const ambientRh = Math.min(1, Math.max(0.1, (Number(ambientHumidityPct) || 73) / 100));
 
-  const rh = Math.min(1, Math.max(0.1, (Number(ambientHumidityPct) || 73) / 100));
-  const refRh = Math.min(1, Math.max(0.1, (Number(refHumidityPct) || 73) / 100));
+  // Reference baseline: sealed proofing box (~85% RH internal, ΔT_evap = 1°F, zero skinning)
+  const refEffectiveRh = Math.max(Math.min(1, Math.max(0.1, (Number(refHumidityPct) || 73) / 100)), 0.85);
+  const refEffectiveTempF = (Number(refTempF) || 73) - 1.0 * (1 - refEffectiveRh);
 
-  const effectiveTempF = (Number(ambientTempF) || 73) - maxEvapDropF * (1 - rh);
-  const refEffectiveTempF = (Number(refTempF) || 73) - maxEvapDropF * (1 - refRh);
+  const enclosed = Boolean(sealedProofBox || isCovered);
+  let effectiveRh;
+  let effectiveTempF;
+  let skinRatio;
+
+  if (enclosed) {
+    effectiveRh = Math.max(ambientRh, 0.85);
+    effectiveTempF = (Number(ambientTempF) || 73) - 1.0 * (1 - effectiveRh);
+    skinRatio = 1.0;
+  } else {
+    effectiveRh = ambientRh;
+    effectiveTempF = (Number(ambientTempF) || 73) - 6.0 * (1 - effectiveRh);
+    skinRatio = effectiveRh < rhCrit ? 1 + 0.35 * (rhCrit - effectiveRh) : 1.0;
+  }
 
   const tempTimeMult = Math.pow(Q10, (refEffectiveTempF - effectiveTempF) / 18);
-  const skinAt = (r) => (r < rhCrit ? 1 + skinCoeff * (rhCrit - r) : 1);
-  const skinRatio = skinAt(rh) / skinAt(refRh);
 
   const clampedYeast = Math.max(10, Number(yeastPercent) || 100);
   const yeastTimeMult = Math.pow(100 / clampedYeast, 0.85);
@@ -1392,9 +1407,11 @@ export function computeFermentationFactors({
     timeMultiplier: tempTimeMult * skinRatio * yeastTimeMult,
     effectiveTempF,
     refEffectiveTempF,
+    effectiveHumidityPct: Math.round(effectiveRh * 100),
     tempTimeMult,
     skinRatio,
     yeastTimeMult,
+    enclosed,
   };
 }
 
@@ -1429,6 +1446,7 @@ function computeStepDuration(step, context) {
 
     if (fermentation.autoAdjustProof) {
       const isBulk = step.id === 'bulk_rise';
+      const sealedBox = fermentation.sealedProofBox !== false;
       const factors = computeFermentationFactors({
         ambientTempF: actualTemp,
         refTempF: refTemp,
@@ -1436,13 +1454,19 @@ function computeStepDuration(step, context) {
         refHumidityPct: refHum,
         yeastPercent: yeastPct,
         isCovered: isBulk,
+        sealedProofBox: sealedBox,
       });
       const adjusted = Math.max(minMins, Math.round(base * factors.timeMultiplier));
-      const isBaseline = actualTemp === refTemp && actualHum === refHum && yeastPct === 100;
-      const effLabel = `${factors.effectiveTempF.toFixed(1)}°F eff.`;
+      const isBaseline =
+        actualTemp === refTemp &&
+        yeastPct === 100 &&
+        Math.abs(factors.timeMultiplier - 1) < 0.005;
+      const envLabel = factors.enclosed
+        ? `sealed box ~${factors.effectiveHumidityPct}% RH`
+        : `open air ${actualHum}% RH → ${factors.effectiveTempF.toFixed(1)}°F eff.`;
       const note = isBaseline
-        ? `${base}m baseline (${refTemp}°F, ${refHum}% RH, 100% yeast)`
-        : `${base}m × ${factors.timeMultiplier.toFixed(2)} (${actualTemp}°F / ${actualHum}% RH → ${effLabel}, ${yeastPct}% yeast)`;
+        ? `${base}m baseline (${refTemp}°F, ${envLabel}, 100% yeast)`
+        : `${base}m × ${factors.timeMultiplier.toFixed(2)} (${actualTemp}°F, ${envLabel}, ${yeastPct}% yeast)`;
       return { duration: adjusted, formulaNote: note };
     }
     return {
@@ -1599,14 +1623,14 @@ function buildPreBakeDoughSteps(state, context, bakeStartMs, isMultiPickup) {
       const { duration, formulaNote } = computeStepDuration(step, context);
       if (duration > 0) {
         let stepNotes = step.notes;
-        if (step.id === 'final_proof') {
+        if (step.id === 'final_proof' && fermentation.sealedProofBox === false) {
           const humTip = getHumidityTip(
             Number(fermentation.ambientHumidityPct ?? equipment.referenceHumidityPct ?? 73)
           );
           if (humTip) stepNotes = `${stepNotes} ${humTip}`;
-          if (isMultiPickup) {
-            stepNotes = `${stepNotes} Chill trays for later pickups so they don't overproof before their bake wave.`;
-          }
+        }
+        if (step.id === 'final_proof' && isMultiPickup) {
+          stepNotes = `${stepNotes} Chill trays for later pickups so they don't overproof before their bake wave.`;
         }
         preBakeDefs.push({ ...step, sourceStepId: step.id, duration, formulaNote, notes: stepNotes });
       }
@@ -1766,7 +1790,7 @@ export function calculateSchedule(state, ingredientSummary) {
               customNotes = `${trayPlan.plainOnFlavoredWave} Original ${trayPlan.plainOnFlavoredWave === 1 ? 'bread shares' : 'breads share'} a tray with flavored breads (< ${minTray} full tray), so all trays bake early enough for flavored breads to cool.`;
             }
           }
-          if (step.id === 'final_proof') {
+          if (step.id === 'final_proof' && fermentation.sealedProofBox === false) {
             const humTip = getHumidityTip(
               Number(fermentation.ambientHumidityPct ?? equipment.referenceHumidityPct ?? 73)
             );

@@ -995,6 +995,13 @@ root.addEventListener('change', (e) => {
     return;
   }
 
+  if (action === 'toggle-sealed-proof-box') {
+    store.update((s) => {
+      s.fermentation.sealedProofBox = el.checked;
+    });
+    return;
+  }
+
   if (action === 'toggle-auto-fill-trays') {
     store.update((s) => {
       s.equipment.autoFillTrays = el.checked;

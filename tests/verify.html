@@ -227,20 +227,31 @@
 
       const baseProof = byId.final_proof.duration;
       const baseBulk = byId.bulk_rise.duration;
-      state.fermentation.ambientHumidityPct = 85;
-      const humidSched = calculateSchedule(state, ing);
-      const humidProof = humidSched.steps.find((s) => s.id === 'final_proof').duration;
+
+      // Sealed proofing box (default true) shields dough from dry room air
+      state.fermentation.sealedProofBox = true;
       state.fermentation.ambientHumidityPct = 30;
-      const drySched = calculateSchedule(state, ing);
-      const dryProof = drySched.steps.find((s) => s.id === 'final_proof').duration;
-      assert('Seattle default humidity is 73% RH; 85% RH shortens proof & 30% RH lengthens proof',
-        createDefaultState().fermentation.ambientHumidityPct === 73 &&
-        createDefaultState().equipment.referenceHumidityPct === 73 &&
-        humidProof < baseProof && dryProof > baseProof,
-        `humid=${humidProof}m, dry=${dryProof}m`
+      const sealedDryProof = calculateSchedule(state, ing).steps.find((s) => s.id === 'final_proof').duration;
+      assert('Sealed proofing box (default ON) shields dough from 30% dry room air (stays 150m)',
+        createDefaultState().fermentation.sealedProofBox === true && sealedDryProof === baseProof,
+        `sealedDry=${sealedDryProof}m`
       );
 
-      // Verify Q10 temperature + yeast scaling affects BOTH Final Proof and Bulk Rise
+      // Open-air proofing (sealedProofBox = false) applies evaporative cooling & <78% RH skinning
+      state.fermentation.sealedProofBox = false;
+      state.fermentation.ambientHumidityPct = 85;
+      const openHumidProof = calculateSchedule(state, ing).steps.find((s) => s.id === 'final_proof').duration;
+      state.fermentation.ambientHumidityPct = 30;
+      const openDryProof = calculateSchedule(state, ing).steps.find((s) => s.id === 'final_proof').duration;
+      assert('Seattle default humidity is 73% RH; open-air 30% RH slows proof vs 85% RH & sealed box',
+        createDefaultState().fermentation.ambientHumidityPct === 73 &&
+        createDefaultState().equipment.referenceHumidityPct === 73 &&
+        openDryProof > openHumidProof && openDryProof > baseProof,
+        `openHumid=${openHumidProof}m, openDry=${openDryProof}m`
+      );
+
+      // Verify Q10 temperature + yeast scaling affects BOTH Final Proof and Bulk Rise in sealed box
+      state.fermentation.sealedProofBox = true;
       state.fermentation.ambientHumidityPct = 73;
       state.fermentation.ambientTempF = 80;
       state.fermentation.yeastPercent = 100;
@@ -256,8 +267,8 @@
       const lessYeastBulk = lessYeastSched.steps.find((s) => s.id === 'bulk_rise').duration;
       assert('75% yeast lengthens BOTH Final Proof (~192m) and Bulk Rise (~77m)', lessYeastProof > 180 && lessYeastBulk > 70, `proof=${lessYeastProof}m, bulk=${lessYeastBulk}m`);
 
-      const baselineFactors = computeFermentationFactors({ ambientTempF: 73, refTempF: 73, ambientHumidityPct: 73, refHumidityPct: 73, yeastPercent: 100 });
-      assert('Baseline fermentation factors equal 1.0 exactly', approx(baselineFactors.timeMultiplier, 1.0));
+      const baselineFactors = computeFermentationFactors({ ambientTempF: 73, refTempF: 73, ambientHumidityPct: 73, refHumidityPct: 73, yeastPercent: 100, sealedProofBox: true });
+      assert('Baseline sealed-box fermentation factors equal 1.0 exactly', approx(baselineFactors.timeMultiplier, 1.0));
     }
 
     // Test 7: Hotplate CSV import parser + unassigned-slot dough & tray accounting

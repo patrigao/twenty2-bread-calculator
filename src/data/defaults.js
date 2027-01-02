@@ -3,7 +3,7 @@
 
 import { getDefaultPacificFinishDateTimeLocal } from '../engine/time.js';
 
-export const SCHEMA_VERSION = 13;
+export const SCHEMA_VERSION = 14;
 
 export const DEFAULT_DOUGH_RECIPE = {
   name: '70g Salt Bread Dough',
@@ -176,6 +176,7 @@ export const DEFAULT_FERMENTATION = {
   mode: 'same_day',      // 'same_day' | 'overnight' | 'custom'
   ambientTempF: 73,      // actual kitchen temp (°F)
   ambientHumidityPct: 73,// actual kitchen / proofer relative humidity (% RH, Seattle default)
+  sealedProofBox: true,  // proofing inside a sealed proofing box (~85%+ RH, prevents skinning & evap. cooling)
   yeastPercent: 100,     // 100% same-day, 25% overnight
   autoAdjustProof: true, // adjust final proof duration from temp, humidity & yeast %
   overnightChillHours: 10, // fridge cold proof duration when mode === 'overnight'

@@ -41,6 +41,9 @@ function migrateState(parsed) {
     mergedEquipment.pickupWindowMinutes = 20;
   }
   const mergedFermentation = { ...fallback.fermentation, ...(parsed.fermentation || {}) };
+  if (typeof mergedFermentation.sealedProofBox !== 'boolean') {
+    mergedFermentation.sealedProofBox = true;
+  }
   if (prevVersion < 13) {
     if (Number(mergedEquipment.referenceHumidityPct) === 60) {
       mergedEquipment.referenceHumidityPct = 73;
