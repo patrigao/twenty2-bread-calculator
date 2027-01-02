@@ -22,6 +22,7 @@
       buildEditableTrayPlanFromIngredients,
       calculateIngredients,
       calculateSchedule,
+      computeFermentationFactors,
       computeTrayPlan,
       computeWaveTrayPlan,
     } from '../src/engine/calculator.js';
@@ -225,11 +226,33 @@
       assert('Plain-only Packing ends 15m before pickup & Bake ends right at Packing start', byId.packing.endMs === sched.targetFinishMs - 15 * 60000 && byId.baking.endMs === byId.packing.startMs);
 
       const baseProof = byId.final_proof.duration;
+      const baseBulk = byId.bulk_rise.duration;
       state.fermentation.ambientHumidityPct = 85;
-      const humidProof = calculateSchedule(state, ing).steps.find((s) => s.id === 'final_proof').duration;
+      const humidSched = calculateSchedule(state, ing);
+      const humidProof = humidSched.steps.find((s) => s.id === 'final_proof').duration;
       state.fermentation.ambientHumidityPct = 30;
-      const dryProof = calculateSchedule(state, ing).steps.find((s) => s.id === 'final_proof').duration;
-      assert('Humidity 85% RH shortens proof & 30% RH lengthens proof', humidProof < baseProof && dryProof > baseProof);
+      const drySched = calculateSchedule(state, ing);
+      const dryProof = drySched.steps.find((s) => s.id === 'final_proof').duration;
+      assert('Humidity 85% RH shortens proof (132m) & 30% RH lengthens proof (178m)', humidProof < baseProof && dryProof > baseProof && humidProof <= 135 && dryProof >= 175, `humid=${humidProof}m, dry=${dryProof}m`);
+
+      // Verify Q10 temperature + yeast scaling affects BOTH Final Proof and Bulk Rise
+      state.fermentation.ambientHumidityPct = 60;
+      state.fermentation.ambientTempF = 80;
+      state.fermentation.yeastPercent = 100;
+      const warmSched = calculateSchedule(state, ing);
+      const warmProof = warmSched.steps.find((s) => s.id === 'final_proof').duration;
+      const warmBulk = warmSched.steps.find((s) => s.id === 'bulk_rise').duration;
+      assert('Warmer room (80°F, Q10=2.2) shortens BOTH Final Proof and Bulk Rise', warmProof < baseProof && warmBulk < baseBulk, `proof=${warmProof}m, bulk=${warmBulk}m`);
+
+      state.fermentation.ambientTempF = 73;
+      state.fermentation.yeastPercent = 75;
+      const lessYeastSched = calculateSchedule(state, ing);
+      const lessYeastProof = lessYeastSched.steps.find((s) => s.id === 'final_proof').duration;
+      const lessYeastBulk = lessYeastSched.steps.find((s) => s.id === 'bulk_rise').duration;
+      assert('75% yeast lengthens BOTH Final Proof (~192m) and Bulk Rise (~77m)', lessYeastProof > 180 && lessYeastBulk > 70, `proof=${lessYeastProof}m, bulk=${lessYeastBulk}m`);
+
+      const baselineFactors = computeFermentationFactors({ ambientTempF: 73, refTempF: 73, ambientHumidityPct: 60, refHumidityPct: 60, yeastPercent: 100 });
+      assert('Baseline fermentation factors equal 1.0 exactly', approx(baselineFactors.timeMultiplier, 1.0));
     }
 
     // Test 7: Hotplate CSV import parser + unassigned-slot dough & tray accounting

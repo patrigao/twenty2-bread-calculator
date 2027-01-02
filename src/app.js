@@ -965,13 +965,26 @@ root.addEventListener('change', (e) => {
     const field = el.dataset.field;
     const val = Number(el.value);
     if (!Number.isFinite(val)) return;
+    let enabledAuto = false;
     store.update((s) => {
       if (field === 'ambientHumidityPct') {
         s.fermentation[field] = Math.min(100, Math.max(10, Math.round(val)));
       } else {
         s.fermentation[field] = val;
       }
+      // Automatically turn on proof auto-scaling when user edits temp, humidity, or yeast in same-day/custom mode
+      if (
+        s.fermentation.mode !== 'overnight' &&
+        (field === 'ambientTempF' || field === 'ambientHumidityPct' || field === 'yeastPercent') &&
+        !s.fermentation.autoAdjustProof
+      ) {
+        s.fermentation.autoAdjustProof = true;
+        enabledAuto = true;
+      }
     });
+    if (enabledAuto) {
+      showToast('Enabled Auto-scale proof so temp, humidity & yeast update rise times');
+    }
     return;
   }
 

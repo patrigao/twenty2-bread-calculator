@@ -2,6 +2,7 @@
 
 import {
   buildEditableTrayPlanFromIngredients,
+  computeFermentationFactors,
   formatClock,
   formatDateTimeShort,
   formatDuration,
@@ -437,6 +438,37 @@ function renderControlsCard(state, ing, schedule, isReadOnly) {
     ? `Overnight · ${fermentation.yeastPercent}% yeast · ${fermentation.overnightChillHours}h chill`
     : `${fermentation.mode === 'custom' ? 'Custom' : 'Same-Day'} · ${fermentation.yeastPercent}% yeast · ${fermentation.ambientTempF}°F · ${fermentation.ambientHumidityPct ?? 60}% RH`;
 
+  const bulkDef = state.steps.find((s) => s.id === 'bulk_rise');
+  const proofDef = state.steps.find((s) => s.id === 'final_proof');
+  const baseBulkMins = Math.max(0, Number(bulkDef?.baseMinutes) || 60);
+  const baseProofMins = Math.max(0, Number(proofDef?.baseMinutes) || 150);
+  let fermentPreviewHtml = '';
+  if (!isOvernight) {
+    if (fermentation.autoAdjustProof) {
+      const fProof = computeFermentationFactors({
+        ambientTempF: fermentation.ambientTempF,
+        refTempF: equipment.referenceTempF || 73,
+        ambientHumidityPct: fermentation.ambientHumidityPct ?? 60,
+        refHumidityPct: equipment.referenceHumidityPct ?? 60,
+        yeastPercent: fermentation.yeastPercent,
+        isCovered: false,
+      });
+      const fBulk = computeFermentationFactors({
+        ambientTempF: fermentation.ambientTempF,
+        refTempF: equipment.referenceTempF || 73,
+        ambientHumidityPct: fermentation.ambientHumidityPct ?? 60,
+        refHumidityPct: equipment.referenceHumidityPct ?? 60,
+        yeastPercent: fermentation.yeastPercent,
+        isCovered: true,
+      });
+      const adjProof = Math.max(Number(proofDef?.minMinutes) || 30, Math.round(baseProofMins * fProof.timeMultiplier));
+      const adjBulk = Math.max(Number(bulkDef?.minMinutes) || 15, Math.round(baseBulkMins * fBulk.timeMultiplier));
+      fermentPreviewHtml = `<span class="field-help">Active proof scaling (Q10=2.2 + evap. cooling): Bulk <strong>${formatDuration(adjBulk)}</strong> · Final Proof <strong>${formatDuration(adjProof)}</strong> (${fProof.effectiveTempF.toFixed(1)}°F eff.)</span>`;
+    } else {
+      fermentPreviewHtml = `<span class="field-help" style="color:var(--warning);">Auto-scale is off (fixed Bulk ${formatDuration(baseBulkMins)} · Final Proof ${formatDuration(baseProofMins)}) — check <strong>Auto-scale proof</strong> or edit temp/humidity/yeast to scale.</span>`;
+    }
+  }
+
   return `
     <section class="card no-print">
       <div class="card-header" style="${collapsed ? 'margin-bottom:0;' : 'margin-bottom:14px;'}">
@@ -524,12 +556,13 @@ function renderControlsCard(state, ing, schedule, isReadOnly) {
                      Humidity
                      <input type="number" min="10" max="100" step="1" data-action="set-ferment-field" data-field="ambientHumidityPct" value="${fermentation.ambientHumidityPct ?? 60}" ${dis} />%
                    </label>
-                   <label class="checkbox-pill" title="Automatically adjust final proof duration based on temperature, humidity, and yeast %">
+                   <label class="checkbox-pill" title="Automatically adjust final proof & bulk rise duration from temperature (Q10=2.2), humidity (evaporative cooling + skinning), and yeast %">
                      <input type="checkbox" data-action="toggle-auto-proof" ${fermentation.autoAdjustProof ? 'checked' : ''} ${dis} />
                      Auto-scale proof
                    </label>`
             }
           </div>
+          ${fermentPreviewHtml}
         </div>
 
         <div class="control-group">
@@ -1858,8 +1891,8 @@ function renderPreferencesSummaryCard(state) {
       detail: `Flavored breads target ${coolStep?.baseMinutes ?? 60}m (${((coolStep?.baseMinutes ?? 60) / 60).toFixed(1).replace(/\.0$/, '')}h) cooling before filling as a soft limit — breads can be actively cooled when a late bake waits until after the ${equipment.pickupWindowMinutes ?? 20}m default pickup window. Oven preheat runs in parallel at the end of Final Proof.`,
     },
     {
-      title: 'Fermentation, Temp & Humidity',
-      detail: `Final proof baseline is ${proofStep?.baseMinutes ?? 150}m (${((proofStep?.baseMinutes ?? 150) / 60).toFixed(1)}h) at ${equipment.referenceTempF}°F, ${equipment.referenceHumidityPct ?? 60}% RH, 100% yeast (auto-scaled when enabled). Overnight mode defaults to 25% yeast + ${fermentation.overnightChillHours}h fridge chill + ${fermentation.overnightWarmupMinutes}m morning warm-up.`,
+      title: 'Fermentation, Temp & Humidity Formula',
+      detail: `Baseline: ${proofStep?.baseMinutes ?? 150}m final proof & ${stepMap.get('bulk_rise')?.baseMinutes ?? 60}m bulk rise at ${equipment.referenceTempF}°F, ${equipment.referenceHumidityPct ?? 60}% RH, 100% yeast. Auto-scaling applies Q10 yeast kinetics (Q10 = 2.2 per 18°F), evaporative cooling (T_eff = T − ΔT·(1−RH)), low-RH skinning resistance (<78% RH), and yeast inverse power-law ((100/yeast%)^0.85). Overnight mode defaults to 25% yeast + ${fermentation.overnightChillHours}h fridge chill + ${fermentation.overnightWarmupMinutes}m morning warm-up.`,
     },
     {
       title: 'Batch-Scaled Step Durations & Pickup Windows',

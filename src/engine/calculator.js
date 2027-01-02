@@ -1355,6 +1355,50 @@ export function calculateIngredients(state) {
 }
 
 /**
+ * Baking-science fermentation & proofing time model:
+ * - Temperature: Q10 yeast kinetics (Q10 = 2.2 per 10°C / 18°F)
+ * - Relative Humidity (% RH):
+ *     1. Evaporative cooling lowers effective dough surface temp: T_eff = T_ambient - ΔT_evap * (1 - RH)
+ *     2. Surface skinning resistance below 78% RH: f_skin(RH) = RH < 0.78 ? 1 + k * (0.78 - RH) : 1
+ * - Yeast %: inverse power law (100 / yeastPct)^0.85
+ */
+export function computeFermentationFactors({
+  ambientTempF = 73,
+  refTempF = 73,
+  ambientHumidityPct = 60,
+  refHumidityPct = 60,
+  yeastPercent = 100,
+  isCovered = false,
+} = {}) {
+  const Q10 = 2.2;
+  const maxEvapDropF = isCovered ? 2.0 : 6.0;
+  const skinCoeff = isCovered ? 0.1 : 0.35;
+  const rhCrit = 0.78;
+
+  const rh = Math.min(1, Math.max(0.1, (Number(ambientHumidityPct) || 60) / 100));
+  const refRh = Math.min(1, Math.max(0.1, (Number(refHumidityPct) || 60) / 100));
+
+  const effectiveTempF = (Number(ambientTempF) || 73) - maxEvapDropF * (1 - rh);
+  const refEffectiveTempF = (Number(refTempF) || 73) - maxEvapDropF * (1 - refRh);
+
+  const tempTimeMult = Math.pow(Q10, (refEffectiveTempF - effectiveTempF) / 18);
+  const skinAt = (r) => (r < rhCrit ? 1 + skinCoeff * (rhCrit - r) : 1);
+  const skinRatio = skinAt(rh) / skinAt(refRh);
+
+  const clampedYeast = Math.max(10, Number(yeastPercent) || 100);
+  const yeastTimeMult = Math.pow(100 / clampedYeast, 0.85);
+
+  return {
+    timeMultiplier: tempTimeMult * skinRatio * yeastTimeMult,
+    effectiveTempF,
+    refEffectiveTempF,
+    tempTimeMult,
+    skinRatio,
+    yeastTimeMult,
+  };
+}
+
+/**
  * Computes scaled duration + explanation note for a single step.
  */
 function computeStepDuration(step, context) {
@@ -1374,7 +1418,7 @@ function computeStepDuration(step, context) {
   const minMins = Math.max(0, Number(step.minMinutes) || 0);
   const refBatch = Math.max(1, Number(step.referenceBatch) || 48);
 
-  if (step.id === 'final_proof' && fermentation.mode !== 'overnight') {
+  if ((step.id === 'final_proof' || step.id === 'bulk_rise') && fermentation.mode !== 'overnight') {
     const refTemp = Number(equipment.referenceTempF) || 73;
     const refHum = Number(equipment.referenceHumidityPct) || 60;
     const actualTemp = Number(fermentation.ambientTempF) || 73;
@@ -1384,17 +1428,27 @@ function computeStepDuration(step, context) {
     const yeastPct = Math.max(10, Number(fermentation.yeastPercent) || 100);
 
     if (fermentation.autoAdjustProof) {
-      const tempFactor = Math.pow(2, (actualTemp - refTemp) / 15);
-      const humidityFactor = Math.pow(1.06, (actualHum - refHum) / 15);
-      const yeastFactor = Math.pow(yeastPct / 100, 0.75);
-      const adjusted = Math.max(minMins, Math.round(base / (tempFactor * humidityFactor * yeastFactor)));
+      const isBulk = step.id === 'bulk_rise';
+      const factors = computeFermentationFactors({
+        ambientTempF: actualTemp,
+        refTempF: refTemp,
+        ambientHumidityPct: actualHum,
+        refHumidityPct: refHum,
+        yeastPercent: yeastPct,
+        isCovered: isBulk,
+      });
+      const adjusted = Math.max(minMins, Math.round(base * factors.timeMultiplier));
       const isBaseline = actualTemp === refTemp && actualHum === refHum && yeastPct === 100;
+      const effLabel = `${factors.effectiveTempF.toFixed(1)}°F eff.`;
       const note = isBaseline
         ? `${base}m baseline (${refTemp}°F, ${refHum}% RH, 100% yeast)`
-        : `${base}m adjusted for ${actualTemp}°F, ${actualHum}% RH & ${yeastPct}% yeast`;
+        : `${base}m × ${factors.timeMultiplier.toFixed(2)} (${actualTemp}°F / ${actualHum}% RH → ${effLabel}, ${yeastPct}% yeast)`;
       return { duration: adjusted, formulaNote: note };
     }
-    return { duration: base, formulaNote: `Fixed ${base}m (${actualTemp}°F, ${actualHum}% RH)` };
+    return {
+      duration: base,
+      formulaNote: `Fixed ${base}m (auto-scale off · ${actualTemp}°F, ${actualHum}% RH, ${yeastPct}% yeast)`,
+    };
   }
 
   switch (step.scalingMode) {
