@@ -394,8 +394,8 @@ function renderSmartDateTimeControl({ dateTimeValue, targetKind, boxId = '', dis
       <div class="smart-time-wrap" title="Type 4 digits like 0730 or 1730, or 730a / 530p">
         <input
           type="text"
-          inputmode="numeric"
-          maxlength="7"
+          inputmode="text"
+          maxlength="10"
           class="smart-time-input"
           data-action="smart-time-change"
           data-smart-time="true"

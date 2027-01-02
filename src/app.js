@@ -203,11 +203,31 @@ root.addEventListener('input', (e) => {
   }
 });
 
-// Select entire time text on focus so typing "0730" immediately replaces "05:00"
+// Select entire time text on focus so typing "8:30" or "0830" immediately replaces "05:00"
+// Prevent immediate mouseup from clearing the selection on initial click, and prevent AM/PM mousedown
+// from blurring & re-rendering before click fires!
+let justFocusedSmartTime = null;
 root.addEventListener('focusin', (e) => {
   const el = e.target;
   if (el?.dataset?.smartTime) {
-    requestAnimationFrame(() => el.select());
+    justFocusedSmartTime = el;
+    el.select();
+  }
+});
+
+root.addEventListener('mouseup', (e) => {
+  const el = e.target;
+  if (el && el === justFocusedSmartTime) {
+    e.preventDefault();
+    justFocusedSmartTime = null;
+  }
+});
+
+root.addEventListener('mousedown', (e) => {
+  const preserveBtn = e.target.closest('[data-action="smart-ampm-toggle"], [data-action="apply-default-time-all"]');
+  if (preserveBtn) {
+    // Keep any typed time intact until click commits both the live input value and button action together
+    e.preventDefault();
   }
 });
 
@@ -467,7 +487,15 @@ root.addEventListener('click', (e) => {
   }
 
   if (action === 'apply-default-time-all') {
+    const defInput = root.querySelector('input[data-smart-time="true"][data-kind="default"]');
+    const liveRaw = defInput ? defInput.value : '';
+    const liveMer = defInput?.dataset?.meridiem || 'PM';
+    const liveParsed = liveRaw ? parseSmartTimeInput(liveRaw, liveMer) : null;
     store.update((s) => {
+      if (liveParsed) {
+        const parts = splitDateTimeForSmartInput(s.targetFinish);
+        s.targetFinish = `${parts.date}T${liveParsed.hhmm}`;
+      }
       for (const box of s.boxes) {
         box.pickupTime = s.targetFinish;
       }
@@ -540,16 +568,32 @@ root.addEventListener('click', (e) => {
     const kind = el.dataset.kind;
     const nextMer = el.dataset.meridiem === 'AM' ? 'AM' : 'PM';
     const bid = el.dataset.boxId;
+    const siblingInput = el.closest('.smart-time-wrap')?.querySelector('[data-smart-time]');
+    const liveRaw = siblingInput ? siblingInput.value : '';
     store.update((s) => {
       const currentStr =
         kind === 'box'
           ? s.boxes.find((b) => b.id === bid)?.pickupTime || s.targetFinish
           : s.targetFinish;
       const parts = splitDateTimeForSmartInput(currentStr);
-      if (parts.meridiem === nextMer) return;
-      const newH24 = nextMer === 'AM' ? parts.hour24 - 12 : parts.hour24 + 12;
-      const pad = (n) => String(n).padStart(2, '0');
-      const nextVal = `${parts.date}T${pad(newH24)}:${pad(parts.minute)}`;
+      // If user just typed a time (e.g. "8:30") and clicked AM/PM directly, parse their live input with nextMer!
+      const liveParsed = liveRaw ? parseSmartTimeInput(liveRaw, nextMer) : null;
+      let nextVal;
+      if (liveParsed) {
+        const pad = (n) => String(n).padStart(2, '0');
+        // Respect the explicitly clicked AM/PM button even if input had no suffix
+        let h24 = liveParsed.hour24;
+        if (h24 >= 1 && h24 <= 12 && nextMer === 'PM' && h24 < 12) h24 += 12;
+        else if (h24 >= 13 && nextMer === 'AM') h24 -= 12;
+        else if (h24 === 12 && nextMer === 'AM') h24 = 0;
+        else if (h24 === 0 && nextMer === 'PM') h24 = 12;
+        nextVal = `${parts.date}T${pad(h24)}:${pad(liveParsed.minute)}`;
+      } else {
+        if (parts.meridiem === nextMer) return;
+        const newH24 = nextMer === 'AM' ? parts.hour24 - 12 : parts.hour24 + 12;
+        const pad = (n) => String(n).padStart(2, '0');
+        nextVal = `${parts.date}T${pad(newH24)}:${pad(parts.minute)}`;
+      }
       if (kind === 'box') {
         const box = s.boxes.find((b) => b.id === bid);
         if (box) box.pickupTime = nextVal;

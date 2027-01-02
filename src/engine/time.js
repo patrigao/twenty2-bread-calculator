@@ -169,18 +169,36 @@ export function splitDateTimeForSmartInput(dateTimeStr) {
 }
 
 /**
- * Formats digits live as the user types (e.g. "0730" -> "07:30", "730" -> "7:30") without jumping cursor.
+ * Formats digits live as the user types (e.g. "0730" -> "07:30", "830" -> "8:30", "1030" -> "10:30")
+ * without fighting explicit colons (e.g. "8:", "8:3", "8:30", "08:30 am").
  */
 export function formatSmartTimeLive(raw) {
   const str = String(raw || '');
-  // Preserve explicit a/p suffix if the user types shorthand like "730a" or "0730p"
-  const suffixMatch = str.match(/([ap]m?)\s*$/i);
+  // Preserve explicit a/p/am/pm suffix if the user types shorthand like "730a" or "8:30 pm"
+  const suffixMatch = str.match(/(\s*[ap]m?)\s*$/i);
   const suffix = suffixMatch ? suffixMatch[1].toLowerCase() : '';
-  const digits = str.replace(/[^0-9]/g, '').slice(0, 4);
+  const core = suffixMatch ? str.slice(0, suffixMatch.index) : str;
 
+  if (core.includes(':')) {
+    const colonIdx = core.indexOf(':');
+    const hDigits = core.slice(0, colonIdx).replace(/[^0-9]/g, '');
+    const mDigits = core.slice(colonIdx + 1).replace(/[^0-9]/g, '');
+    // If user explicitly typed a colon and has <= 2 minute digits (e.g. "8:", "8:3", "8:30", "08:30"), preserve as-is!
+    if (hDigits.length <= 2 && mDigits.length <= 2) {
+      return `${hDigits}:${mDigits}${suffix}`;
+    }
+    // If user typed a 4th digit after auto-colon turned "103" into "1:03" -> "1:030", reflow to "10:30"
+    const allDigits = (hDigits + mDigits).slice(0, 4);
+    if (allDigits.length === 4) {
+      return `${allDigits.slice(0, 2)}:${allDigits.slice(2)}${suffix}`;
+    }
+    return `${hDigits.slice(0, 2)}:${mDigits.slice(0, 2)}${suffix}`;
+  }
+
+  const digits = core.replace(/[^0-9]/g, '').slice(0, 4);
   if (digits.length <= 2) return digits + suffix;
   if (digits.length === 3) {
-    // If starts with 0 (e.g. "073"), format as "07:3"; otherwise "7:30"
+    // If starts with 0 (e.g. "073"), format as "07:3"; otherwise "8:30"
     return digits.startsWith('0')
       ? `${digits.slice(0, 2)}:${digits.slice(2)}${suffix}`
       : `${digits.slice(0, 1)}:${digits.slice(1)}${suffix}`;

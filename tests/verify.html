@@ -201,6 +201,12 @@
       // Smart free-type time input parsing & live formatting
       assert('formatSmartTimeLive("0730") -> "07:30"', formatSmartTimeLive('0730') === '07:30', formatSmartTimeLive('0730'));
       assert('formatSmartTimeLive("730") -> "7:30"', formatSmartTimeLive('730') === '7:30', formatSmartTimeLive('730'));
+      assert('formatSmartTimeLive("8:") preserves explicit colon -> "8:"', formatSmartTimeLive('8:') === '8:', formatSmartTimeLive('8:'));
+      assert('formatSmartTimeLive("8:30") preserves -> "8:30"', formatSmartTimeLive('8:30') === '8:30', formatSmartTimeLive('8:30'));
+      assert('formatSmartTimeLive("1:030") reflows 4th digit -> "10:30"', formatSmartTimeLive('1:030') === '10:30', formatSmartTimeLive('1:030'));
+      assert('parseSmartTimeInput("8:30", "AM") -> 08:30', parseSmartTimeInput('8:30', 'AM')?.hhmm === '08:30');
+      assert('parseSmartTimeInput("8:30", "PM") -> 20:30', parseSmartTimeInput('8:30', 'PM')?.hhmm === '20:30');
+      assert('parseSmartTimeInput("830", "PM") -> 20:30', parseSmartTimeInput('830', 'PM')?.hhmm === '20:30');
       assert('parseSmartTimeInput("0730", "AM") -> 07:30', parseSmartTimeInput('0730', 'AM')?.hhmm === '07:30');
       assert('parseSmartTimeInput("0730", "PM") -> 19:30', parseSmartTimeInput('0730', 'PM')?.hhmm === '19:30');
       assert('parseSmartTimeInput("0730a", "PM") -> 07:30 (overrides PM)', parseSmartTimeInput('0730a', 'PM')?.hhmm === '07:30');
