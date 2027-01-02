@@ -435,44 +435,52 @@ function renderControlsCard(state, ing, schedule, isReadOnly) {
   const collapsed = Boolean(state.ui?.controlsCollapsed);
   const defaultPickupClock = formatClock(parseLocalDateTime(targetFinish).getTime());
   const sealedBox = fermentation.sealedProofBox !== false;
-  const fermentSummary = isOvernight
-    ? `Overnight · ${fermentation.yeastPercent}% yeast · ${fermentation.overnightChillHours}h chill`
-    : `${fermentation.mode === 'custom' ? 'Custom' : 'Same-Day'} · ${fermentation.yeastPercent}% yeast · ${fermentation.ambientTempF}°F · ${sealedBox ? 'Sealed box' : `${fermentation.ambientHumidityPct ?? 73}% RH open`}`;
+  const modeLabel =
+    fermentation.mode === 'overnight'
+      ? 'Overnight (Room Temp)'
+      : fermentation.mode === 'custom'
+      ? 'Custom'
+      : 'Same-Day';
+  const fermentSummary = `${modeLabel} · ${fermentation.yeastPercent}% yeast · ${fermentation.ambientTempF}°F · ${sealedBox ? 'Sealed box' : `${fermentation.ambientHumidityPct ?? 73}% RH open`}`;
 
   const bulkDef = state.steps.find((s) => s.id === 'bulk_rise');
   const proofDef = state.steps.find((s) => s.id === 'final_proof');
   const baseBulkMins = Math.max(0, Number(bulkDef?.baseMinutes) || 60);
   const baseProofMins = Math.max(0, Number(proofDef?.baseMinutes) || 150);
   let fermentPreviewHtml = '';
-  if (!isOvernight) {
-    if (fermentation.autoAdjustProof) {
-      const fProof = computeFermentationFactors({
-        ambientTempF: fermentation.ambientTempF,
-        refTempF: equipment.referenceTempF || 73,
-        ambientHumidityPct: fermentation.ambientHumidityPct ?? 73,
-        refHumidityPct: equipment.referenceHumidityPct ?? 73,
-        yeastPercent: fermentation.yeastPercent,
-        isCovered: false,
-        sealedProofBox: sealedBox,
-      });
-      const fBulk = computeFermentationFactors({
-        ambientTempF: fermentation.ambientTempF,
-        refTempF: equipment.referenceTempF || 73,
-        ambientHumidityPct: fermentation.ambientHumidityPct ?? 73,
-        refHumidityPct: equipment.referenceHumidityPct ?? 73,
-        yeastPercent: fermentation.yeastPercent,
-        isCovered: true,
-        sealedProofBox: sealedBox,
-      });
-      const adjProof = Math.max(Number(proofDef?.minMinutes) || 30, Math.round(baseProofMins * fProof.timeMultiplier));
-      const adjBulk = Math.max(Number(bulkDef?.minMinutes) || 15, Math.round(baseBulkMins * fBulk.timeMultiplier));
-      const modeHint = sealedBox
-        ? `Sealed box (~${fProof.effectiveHumidityPct}% RH, no skinning)`
-        : `Open air (${fermentation.ambientHumidityPct ?? 73}% RH → ${fProof.effectiveTempF.toFixed(1)}°F eff.)`;
-      fermentPreviewHtml = `<span class="field-help">${modeHint} · Q10=2.2: Bulk <strong>${formatDuration(adjBulk)}</strong> · Final Proof <strong>${formatDuration(adjProof)}</strong></span>`;
-    } else {
-      fermentPreviewHtml = `<span class="field-help" style="color:var(--warning);">Auto-scale is off (fixed Bulk ${formatDuration(baseBulkMins)} · Final Proof ${formatDuration(baseProofMins)}) — check <strong>Auto-scale proof</strong> or edit temp/humidity/yeast to scale.</span>`;
-    }
+  if (fermentation.autoAdjustProof) {
+    const fProof = computeFermentationFactors({
+      ambientTempF: fermentation.ambientTempF,
+      refTempF: equipment.referenceTempF || 73,
+      ambientHumidityPct: fermentation.ambientHumidityPct ?? 73,
+      refHumidityPct: equipment.referenceHumidityPct ?? 73,
+      yeastPercent: fermentation.yeastPercent,
+      isCovered: false,
+      sealedProofBox: sealedBox,
+    });
+    const fBulk = computeFermentationFactors({
+      ambientTempF: fermentation.ambientTempF,
+      refTempF: equipment.referenceTempF || 73,
+      ambientHumidityPct: fermentation.ambientHumidityPct ?? 73,
+      refHumidityPct: equipment.referenceHumidityPct ?? 73,
+      yeastPercent: fermentation.yeastPercent,
+      isCovered: true,
+      sealedProofBox: sealedBox,
+    });
+    const adjProof = Math.max(Number(proofDef?.minMinutes) || 30, Math.round(baseProofMins * fProof.timeMultiplier));
+    const adjBulk = isOvernight
+      ? baseBulkMins
+      : Math.max(Number(bulkDef?.minMinutes) || 15, Math.round(baseBulkMins * fBulk.timeMultiplier));
+    const modeHint = sealedBox
+      ? `Sealed box (~${fProof.effectiveHumidityPct}% RH, no skinning)`
+      : `Open air (${fermentation.ambientHumidityPct ?? 73}% RH → ${fProof.effectiveTempF.toFixed(1)}°F eff.)`;
+    const proofLabel = isOvernight ? 'Overnight Proof' : 'Final Proof';
+    fermentPreviewHtml = `<span class="field-help">${modeHint} · Q10=2.2: Bulk <strong>${formatDuration(adjBulk)}</strong> · ${proofLabel} <strong>${formatDuration(adjProof)}</strong></span>`;
+  } else {
+    const fixedProofStr = isOvernight
+      ? `${fermentation.overnightChillHours || 10}h manual overnight`
+      : `Final Proof ${formatDuration(baseProofMins)}`;
+    fermentPreviewHtml = `<span class="field-help" style="color:var(--warning);">Auto-scale is off (fixed Bulk ${formatDuration(baseBulkMins)} · ${fixedProofStr}) — check <strong>Auto-scale proof</strong> or edit temp/humidity/yeast to scale.</span>`;
   }
 
   return `
@@ -544,33 +552,30 @@ function renderControlsCard(state, ing, schedule, isReadOnly) {
               Yeast
               <input type="number" min="5" max="200" step="1" data-action="set-ferment-field" data-field="yeastPercent" value="${fermentation.yeastPercent}" ${dis} />%
             </label>
+            <label class="mini-field" title="Kitchen / proofing box ambient temperature (73°F baseline = 2.5h at 100% yeast, 10h at 25% yeast)">
+              Room
+              <input type="number" min="55" max="95" step="1" data-action="set-ferment-field" data-field="ambientTempF" value="${fermentation.ambientTempF}" ${dis} />°F
+            </label>
+            <label class="mini-field" title="Kitchen or proofer relative humidity (% RH — Seattle default 73%)">
+              Humidity
+              <input type="number" min="10" max="100" step="1" data-action="set-ferment-field" data-field="ambientHumidityPct" value="${fermentation.ambientHumidityPct ?? 73}" ${dis} />%
+            </label>
             ${
-              isOvernight
-                ? `<label class="mini-field" title="Hours dough rests in fridge">
-                     Fridge
+              isOvernight && !fermentation.autoAdjustProof
+                ? `<label class="mini-field" title="Manual overnight room-temp proof hours when Auto-scale is off">
+                     Overnight
                      <input type="number" min="2" max="24" step="0.5" data-action="set-ferment-field" data-field="overnightChillHours" value="${fermentation.overnightChillHours}" ${dis} />h
-                   </label>
-                   <label class="mini-field" title="Morning warm-up & proof before baking">
-                     Warm-up
-                     <input type="number" min="0" max="180" step="5" data-action="set-ferment-field" data-field="overnightWarmupMinutes" value="${fermentation.overnightWarmupMinutes}" ${dis} />m
                    </label>`
-                : `<label class="mini-field" title="Kitchen ambient temperature (73°F baseline = 2.5h proof)">
-                     Room
-                     <input type="number" min="55" max="95" step="1" data-action="set-ferment-field" data-field="ambientTempF" value="${fermentation.ambientTempF}" ${dis} />°F
-                   </label>
-                   <label class="mini-field" title="Kitchen or proofer relative humidity (% RH — Seattle default 73%)">
-                     Humidity
-                     <input type="number" min="10" max="100" step="1" data-action="set-ferment-field" data-field="ambientHumidityPct" value="${fermentation.ambientHumidityPct ?? 73}" ${dis} />%
-                   </label>
-                   <label class="checkbox-pill" title="Proof inside a sealed proofing box (~85%+ internal RH — prevents evaporative cooling & dough skinning from dry room air)">
-                     <input type="checkbox" data-action="toggle-sealed-proof-box" ${sealedBox ? 'checked' : ''} ${dis} />
-                     Sealed proofing box
-                   </label>
-                   <label class="checkbox-pill" title="Automatically adjust final proof & bulk rise duration from temperature (Q10=2.2), humidity, and yeast %">
-                     <input type="checkbox" data-action="toggle-auto-proof" ${fermentation.autoAdjustProof ? 'checked' : ''} ${dis} />
-                     Auto-scale proof
-                   </label>`
+                : ''
             }
+            <label class="checkbox-pill" title="Proof inside a sealed proofing box (~85%+ internal RH — prevents evaporative cooling & dough skinning from dry room air)">
+              <input type="checkbox" data-action="toggle-sealed-proof-box" ${sealedBox ? 'checked' : ''} ${dis} />
+              Sealed proofing box
+            </label>
+            <label class="checkbox-pill" title="Automatically adjust proof duration from temperature (Q10=2.2), humidity, and yeast %">
+              <input type="checkbox" data-action="toggle-auto-proof" ${fermentation.autoAdjustProof ? 'checked' : ''} ${dis} />
+              Auto-scale proof
+            </label>
           </div>
           ${fermentPreviewHtml}
         </div>
@@ -1407,6 +1412,7 @@ const SHORT_BAR_LABELS = {
   bulk_rise: 'Bulk',
   shaping: 'Shape',
   final_proof: 'Proof',
+  overnight_proof: 'Overnight Proof',
   overnight_chill: 'Overnight Chill',
   morning_warmup: 'Warm',
   preheat: 'Heat',
@@ -1902,7 +1908,7 @@ function renderPreferencesSummaryCard(state) {
     },
     {
       title: 'Fermentation, Temp & Humidity Formula',
-      detail: `Baseline: ${proofStep?.baseMinutes ?? 150}m final proof & ${stepMap.get('bulk_rise')?.baseMinutes ?? 60}m bulk rise in a sealed proofing box (~85%+ RH, zero skinning) at ${equipment.referenceTempF}°F, 100% yeast (room default: ${equipment.referenceHumidityPct ?? 73}% RH Seattle avg). Auto-scaling applies Q10 yeast kinetics (Q10 = 2.2 per 18°F) and yeast inverse power-law ((100/yeast%)^0.85); unchecking Sealed Proofing Box adds open-air evaporative cooling (T_eff = T − 6°F·(1−RH)) and low-RH skinning resistance (<78% RH). Overnight mode defaults to 25% yeast + ${fermentation.overnightChillHours}h fridge chill + ${fermentation.overnightWarmupMinutes}m morning warm-up.`,
+      detail: `Baseline: ${proofStep?.baseMinutes ?? 150}m final proof & ${stepMap.get('bulk_rise')?.baseMinutes ?? 60}m bulk rise in a sealed proofing box (~85%+ RH, zero skinning) at ${equipment.referenceTempF}°F, 100% yeast (room default: ${equipment.referenceHumidityPct ?? 73}% RH Seattle avg). Auto-scaling applies Q10 yeast kinetics (Q10 = 2.2 per 18°F) and inverse yeast scaling (100/yeast%); unchecking Sealed Proofing Box adds open-air evaporative cooling (T_eff = T − 6°F·(1−RH)) and low-RH skinning resistance (<78% RH). Overnight mode uses 25% yeast at room temperature (~10h at 73°F, no fridge chill or warm-up needed).`,
     },
     {
       title: 'Batch-Scaled Step Durations & Pickup Windows',
@@ -2080,12 +2086,9 @@ function renderEquipmentConfigCard(state) {
           <span class="field-help">Displayed on the schedule and printable bake sheet.</span>
         </div>
         <div class="field-card">
-          <label for="cfg-overnight-hrs">Overnight Fridge Hours / Morning Warm-up (min)</label>
-          <div style="display:flex; gap:8px;">
-            <input id="cfg-overnight-hrs" type="number" class="input" style="flex:1;" min="2" max="24" step="0.5" data-action="set-ferment-field" data-field="overnightChillHours" value="${fermentation.overnightChillHours}" />
-            <input type="number" class="input" style="flex:1;" min="0" max="180" step="5" data-action="set-ferment-field" data-field="overnightWarmupMinutes" value="${fermentation.overnightWarmupMinutes}" />
-          </div>
-          <span class="field-help">Used when Fermentation Mode is set to Overnight.</span>
+          <label for="cfg-overnight-hrs">Manual Overnight Proof Duration (hours)</label>
+          <input id="cfg-overnight-hrs" type="number" class="input" min="2" max="24" step="0.5" data-action="set-ferment-field" data-field="overnightChillHours" value="${fermentation.overnightChillHours}" />
+          <span class="field-help">Used in Overnight (Room Temp) mode only if Auto-scale proof is turned off (otherwise calculated from Room °F &amp; Yeast %).</span>
         </div>
       </div>
     </section>

@@ -1400,8 +1400,9 @@ export function computeFermentationFactors({
 
   const tempTimeMult = Math.pow(Q10, (refEffectiveTempF - effectiveTempF) / 18);
 
+  // Standard baker's inverse yeast scaling: Time1 * Yeast1 = Time2 * Yeast2 (25% yeast = 4x -> 2.5h becomes 10h overnight)
   const clampedYeast = Math.max(10, Number(yeastPercent) || 100);
-  const yeastTimeMult = Math.pow(100 / clampedYeast, 0.85);
+  const yeastTimeMult = 100 / clampedYeast;
 
   return {
     timeMultiplier: tempTimeMult * skinRatio * yeastTimeMult,
@@ -1435,7 +1436,7 @@ function computeStepDuration(step, context) {
   const minMins = Math.max(0, Number(step.minMinutes) || 0);
   const refBatch = Math.max(1, Number(step.referenceBatch) || 48);
 
-  if ((step.id === 'final_proof' || step.id === 'bulk_rise') && fermentation.mode !== 'overnight') {
+  if (step.id === 'final_proof' || (step.id === 'bulk_rise' && fermentation.mode !== 'overnight')) {
     const refTemp = Number(equipment.referenceTempF) || 73;
     const refHum = Number(equipment.referenceHumidityPct) || 73;
     const actualTemp = Number(fermentation.ambientTempF) || 73;
@@ -1468,6 +1469,13 @@ function computeStepDuration(step, context) {
         ? `${base}m baseline (${refTemp}°F, ${envLabel}, 100% yeast)`
         : `${base}m × ${factors.timeMultiplier.toFixed(2)} (${actualTemp}°F, ${envLabel}, ${yeastPct}% yeast)`;
       return { duration: adjusted, formulaNote: note };
+    }
+    if (step.id === 'final_proof' && fermentation.mode === 'overnight') {
+      const manualMins = Math.max(60, Math.round((Number(fermentation.overnightChillHours) || 10) * 60));
+      return {
+        duration: manualMins,
+        formulaNote: `Manual ${fermentation.overnightChillHours || 10}h overnight room-temp proof (${actualTemp}°F, ${yeastPct}% yeast)`,
+      };
     }
     return {
       duration: base,
@@ -1595,30 +1603,30 @@ function buildPreBakeDoughSteps(state, context, bakeStartMs, isMultiPickup) {
     const step = byDefId.get(sid);
     if (!step?.enabled) continue;
     if (step.id === 'final_proof' && fermentation.mode === 'overnight') {
-      const chillMins = Math.max(60, Math.round((Number(fermentation.overnightChillHours) || 10) * 60));
-      const warmupMins = Math.max(0, Math.round(Number(fermentation.overnightWarmupMinutes) || 0));
+      const { duration, formulaNote } = computeStepDuration(step, context);
+      const envText =
+        fermentation.sealedProofBox !== false
+          ? 'in sealed proofing box at room temp'
+          : `at room temp (${fermentation.ambientTempF}°F, ${fermentation.ambientHumidityPct ?? 73}% RH)`;
+      let overnightNote = `Overnight room-temperature proof ${envText} with ${fermentation.yeastPercent}% yeast — goes straight into the oven in the morning.`;
+      if (fermentation.sealedProofBox === false) {
+        const humTip = getHumidityTip(
+          Number(fermentation.ambientHumidityPct ?? equipment.referenceHumidityPct ?? 73)
+        );
+        if (humTip) overnightNote = `${overnightNote} ${humTip}`;
+      }
+      if (isMultiPickup) {
+        overnightNote = `${overnightNote} Chill later-pickup trays in the morning once proofed so they don't overproof.`;
+      }
       preBakeDefs.push({
         ...step,
-        id: 'overnight_chill',
+        id: 'overnight_proof',
         sourceStepId: 'final_proof',
-        name: 'Overnight Cold Proof (Fridge)',
-        duration: chillMins,
-        formulaNote: `${fermentation.overnightChillHours}h fridge retard (${fermentation.yeastPercent}% yeast)`,
-        notes: `Cold-retard shaped breads overnight with ${fermentation.yeastPercent}% yeast.`,
+        name: 'Overnight Proof (Room Temp)',
+        duration,
+        formulaNote,
+        notes: overnightNote,
       });
-      if (warmupMins > 0) {
-        preBakeDefs.push({
-          ...step,
-          id: 'morning_warmup',
-          sourceStepId: 'final_proof',
-          name: 'Morning Warm-Up & Proof',
-          duration: warmupMins,
-          formulaNote: `${warmupMins}m morning proof before bake`,
-          notes: isMultiPickup
-            ? 'Remove earliest-pickup trays from fridge first; keep later-pickup & Original trays chilled until their wave.'
-            : 'Remove flavored trays from fridge first; keep original trays chilled until their bake wave.',
-        });
-      }
     } else {
       const { duration, formulaNote } = computeStepDuration(step, context);
       if (duration > 0) {
@@ -1751,28 +1759,27 @@ export function calculateSchedule(state, ingredientSummary) {
 
     if (step.anchor === 'dough_chain') {
       if (step.id === 'final_proof' && fermentation.mode === 'overnight') {
-        const chillMins = Math.max(60, Math.round((Number(fermentation.overnightChillHours) || 10) * 60));
-        const warmupMins = Math.max(0, Math.round(Number(fermentation.overnightWarmupMinutes) || 0));
+        const { duration, formulaNote } = computeStepDuration(step, context);
+        const envText =
+          fermentation.sealedProofBox !== false
+            ? 'in sealed proofing box at room temp'
+            : `at room temp (${fermentation.ambientTempF}°F, ${fermentation.ambientHumidityPct ?? 73}% RH)`;
+        let overnightNote = `Overnight room-temperature proof ${envText} with ${fermentation.yeastPercent}% yeast — goes straight into the oven in the morning.`;
+        if (fermentation.sealedProofBox === false) {
+          const humTip = getHumidityTip(
+            Number(fermentation.ambientHumidityPct ?? equipment.referenceHumidityPct ?? 73)
+          );
+          if (humTip) overnightNote = `${overnightNote} ${humTip}`;
+        }
         mainChainDefs.push({
           ...step,
-          id: 'overnight_chill',
+          id: 'overnight_proof',
           sourceStepId: 'final_proof',
-          name: 'Overnight Cold Proof (Fridge)',
-          duration: chillMins,
-          formulaNote: `${fermentation.overnightChillHours}h fridge retard (${fermentation.yeastPercent}% yeast)`,
-          notes: `Cold-retard shaped breads overnight with ${fermentation.yeastPercent}% yeast.`,
+          name: 'Overnight Proof (Room Temp)',
+          duration,
+          formulaNote,
+          notes: overnightNote,
         });
-        if (warmupMins > 0) {
-          mainChainDefs.push({
-            ...step,
-            id: 'morning_warmup',
-            sourceStepId: 'final_proof',
-            name: 'Morning Warm-Up & Proof',
-            duration: warmupMins,
-            formulaNote: `${warmupMins}m morning proof before bake`,
-            notes: 'Remove trays from fridge and let dough warm up and finish proofing before oven.',
-          });
-        }
       } else {
         const { duration, formulaNote } = computeStepDuration(step, context);
         if (duration > 0) {

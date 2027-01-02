@@ -972,9 +972,8 @@ root.addEventListener('change', (e) => {
       } else {
         s.fermentation[field] = val;
       }
-      // Automatically turn on proof auto-scaling when user edits temp, humidity, or yeast in same-day/custom mode
+      // Automatically turn on proof auto-scaling when user edits temp, humidity, or yeast
       if (
-        s.fermentation.mode !== 'overnight' &&
         (field === 'ambientTempF' || field === 'ambientHumidityPct' || field === 'yeastPercent') &&
         !s.fermentation.autoAdjustProof
       ) {

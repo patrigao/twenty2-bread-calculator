@@ -178,9 +178,9 @@ export const DEFAULT_FERMENTATION = {
   ambientHumidityPct: 73,// actual kitchen / proofer relative humidity (% RH, Seattle default)
   sealedProofBox: true,  // proofing inside a sealed proofing box (~85%+ RH, prevents skinning & evap. cooling)
   yeastPercent: 100,     // 100% same-day, 25% overnight
-  autoAdjustProof: true, // adjust final proof duration from temp, humidity & yeast %
-  overnightChillHours: 10, // fridge cold proof duration when mode === 'overnight'
-  overnightWarmupMinutes: 45, // morning warm-up / final proof after fridge before bake
+  autoAdjustProof: true, // adjust proof duration from temp, humidity, sealed box & yeast %
+  overnightChillHours: 10, // manual overnight room-temp proof hours when autoAdjustProof is off
+  overnightWarmupMinutes: 0, // unused for room-temp overnight proof (kept 0 for backward compat)
 };
 
 // Configurable process steps — supports both sequential and parallel/overlapping tracks.
@@ -243,7 +243,7 @@ export const DEFAULT_STEPS = [
     referenceBatch: 48,
     minMinutes: 30,
     anchor: 'dough_chain',
-    notes: '2.5 hrs at 73°F with 100% yeast. Switches to overnight chill + warm-up in Overnight mode.',
+    notes: '2.5 hrs at 73°F with 100% yeast. In Overnight mode (25% yeast), proofs overnight at room temperature (~10h at 73°F).',
   },
   {
     id: 'preheat',

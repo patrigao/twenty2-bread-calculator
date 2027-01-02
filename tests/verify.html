@@ -265,10 +265,28 @@
       const lessYeastSched = calculateSchedule(state, ing);
       const lessYeastProof = lessYeastSched.steps.find((s) => s.id === 'final_proof').duration;
       const lessYeastBulk = lessYeastSched.steps.find((s) => s.id === 'bulk_rise').duration;
-      assert('75% yeast lengthens BOTH Final Proof (~192m) and Bulk Rise (~77m)', lessYeastProof > 180 && lessYeastBulk > 70, `proof=${lessYeastProof}m, bulk=${lessYeastBulk}m`);
+      assert('75% yeast lengthens BOTH Final Proof (200m) and Bulk Rise (80m)', lessYeastProof === 200 && lessYeastBulk === 80, `proof=${lessYeastProof}m, bulk=${lessYeastBulk}m`);
 
       const baselineFactors = computeFermentationFactors({ ambientTempF: 73, refTempF: 73, ambientHumidityPct: 73, refHumidityPct: 73, yeastPercent: 100, sealedProofBox: true });
       assert('Baseline sealed-box fermentation factors equal 1.0 exactly', approx(baselineFactors.timeMultiplier, 1.0));
+
+      // Overnight mode proofs at room temperature (~10h at 73°F, 25% yeast, no fridge chill or morning warm-up!)
+      state.fermentation.mode = 'overnight';
+      state.fermentation.yeastPercent = 25;
+      state.fermentation.ambientTempF = 73;
+      state.fermentation.autoAdjustProof = true;
+      const ovnSched = calculateSchedule(state, ing);
+      const ovnStep = ovnSched.steps.find((s) => s.id === 'overnight_proof');
+      const ovnBulk = ovnSched.steps.find((s) => s.id === 'bulk_rise');
+      assert('Overnight room-temp mode (25% yeast, 73°F) = 10h (600m), 60m bulk, no fridge/warm-up steps',
+        Boolean(ovnStep) && ovnStep.duration === 600 && ovnBulk.duration === 60 &&
+        !ovnSched.steps.some((s) => s.id === 'overnight_chill' || s.id === 'morning_warmup'),
+        `ovn=${ovnStep?.duration}m, bulk=${ovnBulk?.duration}m`
+      );
+
+      state.fermentation.ambientTempF = 68;
+      const coolOvnStep = calculateSchedule(state, ing).steps.find((s) => s.id === 'overnight_proof');
+      assert('Cooler overnight room temp (68°F) lengthens overnight room-temp proof (> 600m)', coolOvnStep.duration > 600, `coolOvn=${coolOvnStep.duration}m`);
     }
 
     // Test 7: Hotplate CSV import parser + unassigned-slot dough & tray accounting
