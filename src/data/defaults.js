@@ -3,7 +3,7 @@
 
 import { getDefaultPacificFinishDateTimeLocal } from '../engine/time.js';
 
-export const SCHEMA_VERSION = 14;
+export const SCHEMA_VERSION = 15;
 
 export const DEFAULT_DOUGH_RECIPE = {
   name: '70g Salt Bread Dough',
@@ -243,7 +243,7 @@ export const DEFAULT_STEPS = [
     referenceBatch: 48,
     minMinutes: 30,
     anchor: 'dough_chain',
-    notes: '2.5 hrs at 73°F with 100% yeast. In Overnight mode (25% yeast), proofs overnight at room temperature (~10h at 73°F).',
+    notes: 'Scales automatically with room temp, proofing box / humidity, and yeast %.',
   },
   {
     id: 'preheat',

@@ -969,6 +969,13 @@ root.addEventListener('change', (e) => {
     store.update((s) => {
       if (field === 'ambientHumidityPct') {
         s.fermentation[field] = Math.min(100, Math.max(10, Math.round(val)));
+      } else if (field === 'yeastPercent') {
+        const clamped = Math.min(200, Math.max(5, Math.round(val)));
+        s.fermentation.yeastPercent = clamped;
+        // Keep active mode button honest: Same-Day preset is 100% yeast, so editing away switches to Custom
+        if (s.fermentation.mode === 'same_day' && clamped !== 100) {
+          s.fermentation.mode = 'custom';
+        }
       } else {
         s.fermentation[field] = val;
       }

@@ -447,6 +447,7 @@ function renderControlsCard(state, ing, schedule, isReadOnly) {
   const proofDef = state.steps.find((s) => s.id === 'final_proof');
   const baseBulkMins = Math.max(0, Number(bulkDef?.baseMinutes) || 60);
   const baseProofMins = Math.max(0, Number(proofDef?.baseMinutes) || 150);
+  let computedProofMins = baseProofMins;
   let fermentPreviewHtml = '';
   if (fermentation.autoAdjustProof) {
     const fProof = computeFermentationFactors({
@@ -468,6 +469,7 @@ function renderControlsCard(state, ing, schedule, isReadOnly) {
       sealedProofBox: sealedBox,
     });
     const adjProof = Math.max(Number(proofDef?.minMinutes) || 30, Math.round(baseProofMins * fProof.timeMultiplier));
+    computedProofMins = adjProof;
     const adjBulk = isOvernight
       ? baseBulkMins
       : Math.max(Number(bulkDef?.minMinutes) || 15, Math.round(baseBulkMins * fBulk.timeMultiplier));
@@ -477,11 +479,20 @@ function renderControlsCard(state, ing, schedule, isReadOnly) {
     const proofLabel = isOvernight ? 'Overnight Proof' : 'Final Proof';
     fermentPreviewHtml = `<span class="field-help">${modeHint} · Q10=2.2: Bulk <strong>${formatDuration(adjBulk)}</strong> · ${proofLabel} <strong>${formatDuration(adjProof)}</strong></span>`;
   } else {
+    computedProofMins = isOvernight
+      ? Math.max(60, Math.round((Number(fermentation.overnightChillHours) || 10) * 60))
+      : baseProofMins;
     const fixedProofStr = isOvernight
       ? `${fermentation.overnightChillHours || 10}h manual overnight`
       : `Final Proof ${formatDuration(baseProofMins)}`;
     fermentPreviewHtml = `<span class="field-help" style="color:var(--warning);">Auto-scale is off (fixed Bulk ${formatDuration(baseBulkMins)} · ${fixedProofStr}) — check <strong>Auto-scale proof</strong> or edit temp/humidity/yeast to scale.</span>`;
   }
+
+  const yeastIng = ing.doughIngredients.find((i) => i.role === 'yeast');
+  const yeastTooltip = yeastIng
+    ? `Currently ${fermentation.yeastPercent}% of standard yeast (${formatWeight(yeastIng.grams, state.ui.rounding)} g vs ${formatWeight(yeastIng.standardGrams, state.ui.rounding)} g std)`
+    : `Currently ${fermentation.yeastPercent}% of standard yeast recipe`;
+  const roomTooltip = `Kitchen / proofing box temperature (currently ${fermentation.ambientTempF}°F with ${fermentation.yeastPercent}% yeast → ${formatDuration(computedProofMins)} ${isOvernight ? 'overnight' : 'final'} proof)`;
 
   return `
     <section class="card no-print">
@@ -536,23 +547,23 @@ function renderControlsCard(state, ing, schedule, isReadOnly) {
         <div class="control-group">
           <span class="control-label">Fermentation &amp; Yeast</span>
           <div class="segmented" role="group" aria-label="Fermentation mode">
-            <button class="seg-btn ${fermentation.mode === 'same_day' ? 'is-active' : ''}" data-action="set-ferment-mode" data-mode="same_day" ${dis}>
-              Same-Day (100% yeast)
+            <button class="seg-btn ${fermentation.mode === 'same_day' ? 'is-active' : ''}" data-action="set-ferment-mode" data-mode="same_day" title="Preset: Same-day bake with 100% yeast" ${dis}>
+              Same-Day (100%)
             </button>
-            <button class="seg-btn ${fermentation.mode === 'overnight' ? 'is-active' : ''}" data-action="set-ferment-mode" data-mode="overnight" ${dis}>
-              Overnight (25% yeast)
+            <button class="seg-btn ${fermentation.mode === 'overnight' ? 'is-active' : ''}" data-action="set-ferment-mode" data-mode="overnight" title="Preset: Overnight room-temp proof (25% yeast default)" ${dis}>
+              Overnight (${isOvernight ? fermentation.yeastPercent : 25}%)
             </button>
-            <button class="seg-btn ${fermentation.mode === 'custom' ? 'is-active' : ''}" data-action="set-ferment-mode" data-mode="custom" ${dis}>
-              Custom
+            <button class="seg-btn ${fermentation.mode === 'custom' ? 'is-active' : ''}" data-action="set-ferment-mode" data-mode="custom" title="Custom same-day fermentation settings" ${dis}>
+              Custom${fermentation.mode === 'custom' ? ` (${fermentation.yeastPercent}%)` : ''}
             </button>
           </div>
 
           <div class="inline-fields">
-            <label class="mini-field" title="Percentage of standard yeast recipe">
+            <label class="mini-field" title="${escapeHtml(yeastTooltip)}">
               Yeast
               <input type="number" min="5" max="200" step="1" data-action="set-ferment-field" data-field="yeastPercent" value="${fermentation.yeastPercent}" ${dis} />%
             </label>
-            <label class="mini-field" title="Kitchen / proofing box ambient temperature (73°F baseline = 2.5h at 100% yeast, 10h at 25% yeast)">
+            <label class="mini-field" title="${escapeHtml(roomTooltip)}">
               Room
               <input type="number" min="55" max="95" step="1" data-action="set-ferment-field" data-field="ambientTempF" value="${fermentation.ambientTempF}" ${dis} />°F
             </label>

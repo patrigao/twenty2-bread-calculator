@@ -1183,7 +1183,7 @@ export function calculateIngredients(state) {
     .filter((f) => f.count > 0);
 
   const baseBatchSize = Math.max(1, Number(doughRecipe.baseBatchSize) || 8);
-  const yeastPercent = Math.max(1, Number(fermentation.yeastPercent) || 100);
+  const yeastPercent = Math.max(5, Math.min(200, Number(fermentation.yeastPercent) || 100));
   const mixerSplit = computeMixerSplit(totalBreads, Number(equipment.mixerMaxBreads) || 0);
 
   // Base dough calculation (scaled to totalBreads across all pickups)
@@ -1401,7 +1401,7 @@ export function computeFermentationFactors({
   const tempTimeMult = Math.pow(Q10, (refEffectiveTempF - effectiveTempF) / 18);
 
   // Standard baker's inverse yeast scaling: Time1 * Yeast1 = Time2 * Yeast2 (25% yeast = 4x -> 2.5h becomes 10h overnight)
-  const clampedYeast = Math.max(10, Number(yeastPercent) || 100);
+  const clampedYeast = Math.max(5, Math.min(200, Number(yeastPercent) || 100));
   const yeastTimeMult = 100 / clampedYeast;
 
   return {
@@ -1443,7 +1443,7 @@ function computeStepDuration(step, context) {
     const actualHum = Number.isFinite(Number(fermentation.ambientHumidityPct))
       ? Number(fermentation.ambientHumidityPct)
       : refHum;
-    const yeastPct = Math.max(10, Number(fermentation.yeastPercent) || 100);
+    const yeastPct = Math.max(5, Math.min(200, Number(fermentation.yeastPercent) || 100));
 
     if (fermentation.autoAdjustProof) {
       const isBulk = step.id === 'bulk_rise';
@@ -1631,11 +1631,18 @@ function buildPreBakeDoughSteps(state, context, bakeStartMs, isMultiPickup) {
       const { duration, formulaNote } = computeStepDuration(step, context);
       if (duration > 0) {
         let stepNotes = step.notes;
-        if (step.id === 'final_proof' && fermentation.sealedProofBox === false) {
-          const humTip = getHumidityTip(
-            Number(fermentation.ambientHumidityPct ?? equipment.referenceHumidityPct ?? 73)
-          );
-          if (humTip) stepNotes = `${stepNotes} ${humTip}`;
+        if (step.id === 'final_proof') {
+          const envDesc =
+            fermentation.sealedProofBox !== false
+              ? 'in sealed proofing box'
+              : `at ${fermentation.ambientHumidityPct ?? equipment.referenceHumidityPct ?? 73}% RH (open air)`;
+          stepNotes = `Proofing at ${fermentation.ambientTempF}°F ${envDesc} with ${fermentation.yeastPercent}% yeast.`;
+          if (fermentation.sealedProofBox === false) {
+            const humTip = getHumidityTip(
+              Number(fermentation.ambientHumidityPct ?? equipment.referenceHumidityPct ?? 73)
+            );
+            if (humTip) stepNotes = `${stepNotes} ${humTip}`;
+          }
         }
         if (step.id === 'final_proof' && isMultiPickup) {
           stepNotes = `${stepNotes} Chill trays for later pickups so they don't overproof before their bake wave.`;
@@ -1797,11 +1804,18 @@ export function calculateSchedule(state, ingredientSummary) {
               customNotes = `${trayPlan.plainOnFlavoredWave} Original ${trayPlan.plainOnFlavoredWave === 1 ? 'bread shares' : 'breads share'} a tray with flavored breads (< ${minTray} full tray), so all trays bake early enough for flavored breads to cool.`;
             }
           }
-          if (step.id === 'final_proof' && fermentation.sealedProofBox === false) {
-            const humTip = getHumidityTip(
-              Number(fermentation.ambientHumidityPct ?? equipment.referenceHumidityPct ?? 73)
-            );
-            if (humTip) customNotes = `${step.notes} ${humTip}`;
+          if (step.id === 'final_proof') {
+            const envDesc =
+              fermentation.sealedProofBox !== false
+                ? 'in sealed proofing box'
+                : `at ${fermentation.ambientHumidityPct ?? equipment.referenceHumidityPct ?? 73}% RH (open air)`;
+            customNotes = `Proofing at ${fermentation.ambientTempF}°F ${envDesc} with ${fermentation.yeastPercent}% yeast.`;
+            if (fermentation.sealedProofBox === false) {
+              const humTip = getHumidityTip(
+                Number(fermentation.ambientHumidityPct ?? equipment.referenceHumidityPct ?? 73)
+              );
+              if (humTip) customNotes = `${customNotes} ${humTip}`;
+            }
           }
           mainChainDefs.push({ ...step, sourceStepId: step.id, duration, formulaNote, notes: customNotes });
         }

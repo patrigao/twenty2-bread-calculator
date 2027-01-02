@@ -44,6 +44,10 @@ function migrateState(parsed) {
   if (typeof mergedFermentation.sealedProofBox !== 'boolean') {
     mergedFermentation.sealedProofBox = true;
   }
+  // Keep mode button consistent with yeastPercent (same_day is strictly 100% yeast)
+  if (mergedFermentation.mode === 'same_day' && Number(mergedFermentation.yeastPercent) !== 100) {
+    mergedFermentation.mode = 'custom';
+  }
   if (prevVersion < 13) {
     if (Number(mergedEquipment.referenceHumidityPct) === 60) {
       mergedEquipment.referenceHumidityPct = 73;
@@ -73,6 +77,12 @@ function migrateState(parsed) {
       whip.anchor = 'before_bake';
       whip.notes =
         'Whip full heavy cream + condensed milk base during final proof, fold in flavorings, and chill until filling.';
+    }
+  }
+  if (prevVersion < 15) {
+    const fp = mergedSteps.find((s) => s.id === 'final_proof');
+    if (fp && /100% yeast|overnight chill/i.test(fp.notes || '')) {
+      fp.notes = 'Scales automatically with room temp, proofing box / humidity, and yeast %.';
     }
   }
 

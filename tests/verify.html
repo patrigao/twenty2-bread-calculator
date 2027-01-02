@@ -287,6 +287,21 @@
       state.fermentation.ambientTempF = 68;
       const coolOvnStep = calculateSchedule(state, ing).steps.find((s) => s.id === 'overnight_proof');
       assert('Cooler overnight room temp (68°F) lengthens overnight room-temp proof (> 600m)', coolOvnStep.duration > 600, `coolOvn=${coolOvnStep.duration}m`);
+
+      // Consistency check: custom 5% yeast uses 5% in both dough weight and proof formula (not clamped to 10%!)
+      state.fermentation.mode = 'custom';
+      state.fermentation.yeastPercent = 5;
+      state.fermentation.ambientTempF = 73;
+      const lowYeastIng = calculateIngredients(state);
+      const lowYeastSched = calculateSchedule(state, lowYeastIng);
+      const lowYeastStep = lowYeastSched.steps.find((s) => s.id === 'final_proof');
+      assert('5% yeast matches across dough weight, step note, and formula (no stale 100% or 10% clamp)',
+        lowYeastIng.doughIngredients.find((i) => i.role === 'yeast').yeastPercent === 5 &&
+        lowYeastStep.formulaNote.includes('5% yeast') &&
+        lowYeastStep.notes.includes('5% yeast') &&
+        !lowYeastStep.notes.includes('100% yeast'),
+        `${lowYeastStep.formulaNote} | ${lowYeastStep.notes}`
+      );
     }
 
     // Test 7: Hotplate CSV import parser + unassigned-slot dough & tray accounting
